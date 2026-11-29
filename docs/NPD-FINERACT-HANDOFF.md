@@ -1,7 +1,8 @@
 # NPD Fineract — Session handoff (2026-11-30)
 
 Tài liệu chuyển máy / tiếp tục việc lab Fineract trên NPD k8s.  
-Đọc cùng: `npd-fineract/deploy/dev-k8s/README.md`, `npd-fineract/scripts/ecosystem/README.md`.
+Đọc cùng: `npd-fineract/deploy/dev-k8s/README.md`, `npd-fineract/scripts/ecosystem/README.md`,  
+**[FINERACT-MODULES-LOGIC.md](./FINERACT-MODULES-LOGIC.md)** (logic từng module + sơ đồ Mermaid).
 
 ---
 
