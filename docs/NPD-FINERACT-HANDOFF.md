@@ -206,11 +206,29 @@ CONSOLE_LOG_PATTERN: "%d{yyyy-MM-dd HH:mm:ss.SSS} %5p [%X{correlationId}] [trace
 | OTel javaagent | → collector `observability` ns → Instana |
 | Headers capture | `X-Correlation-ID`, `X-Business-Flow`, `X-Business-Step` |
 | Tra trace | Dùng **Trace ID** từ bot log `trace=` hoặc MDC; đừng kỳ vọng search corr trên mọi UI Instana |
-| Grafana | Dashboard `npd-fineract`, ServiceMonitor, PrometheusRules |
+| Grafana | Dashboard `npd-fineract` (`dashboards/npd-fineract.json`), ServiceMonitor, PrometheusRules |
 | Alerts | `team=fineract` → Telegram (`telegram-fineract` trong cloud-native-platform) |
 | Rules path | `phase9-gitops-platform/monitoring/manifests/prometheusrules/fineract.yaml` |
+| ServiceMonitor | `monitoring` ns, selector `app=fineract-server`, path `/fineract-provider/actuator/prometheus` |
 
 BPM = chuỗi REST (không EJB/MDB). Flow header: `bpm.client.onboard`, `bpm.loan.origination`, `bpm.loan.repay`.
+
+### Grafana BPM “No data” — checklist
+
+1. Panel **Series scraped?** / Explore:
+   ```promql
+   count(http_server_requests_seconds_count{namespace="npd-fineract"})
+   ```
+   - `0` → scrape chết: `kubectl -n monitoring get servicemonitor fineract-server` + Targets Prometheus.
+   - `>0` mà BPM trống → xem panel **DEBUG — Top URIs** (label `uri` thực tế, thường Jersey template / `UNKNOWN`).
+2. Dashboard đã nới filter (bỏ bắt buộc `application="fineract"`), URI regex rộng + `or vector(0)` trên panel lỗi.
+3. Reload dashboard ConfigMap / re-import JSON sau khi pull `cloud-native-platform`.
+4. Probe metric trực tiếp:
+   ```bash
+   POD=$(kubectl -n npd-fineract get po -l app=fineract-server -o jsonpath='{.items[0].metadata.name}')
+   kubectl -n npd-fineract exec "$POD" -- wget -qO- http://127.0.0.1:8080/fineract-provider/actuator/prometheus \
+     | grep -E 'http_server_requests_seconds_count' | head
+   ```
 
 ---
 
