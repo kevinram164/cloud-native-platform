@@ -215,20 +215,21 @@ BPM = chuỗi REST (không EJB/MDB). Flow header: `bpm.client.onboard`, `bpm.loa
 
 ### Grafana BPM “No data” — checklist
 
-1. Panel **Series scraped?** / Explore:
-   ```promql
-   count(http_server_requests_seconds_count{namespace="npd-fineract"})
-   ```
-   - `0` → scrape chết: `kubectl -n monitoring get servicemonitor fineract-server` + Targets Prometheus.
-   - `>0` mà BPM trống → xem panel **DEBUG — Top URIs** (label `uri` thực tế, thường Jersey template / `UNKNOWN`).
-2. Dashboard đã nới filter (bỏ bắt buộc `application="fineract"`), URI regex rộng + `or vector(0)` trên panel lỗi.
-3. Reload dashboard ConfigMap / re-import JSON sau khi pull `cloud-native-platform`.
-4. Probe metric trực tiếp:
+**Root cause (đã xác nhận trên cluster):** stock Micrometer `http_server_requests_*` gắn hầu hết Jersey API thành **`uri="UNKNOWN"`** (chỉ actuator có path thật). Panel BPM filter `accounttransfers` → luôn trống dù volume đang chạy.
+
+**Fix app:** `RequestResponseFilter` ghi metric **`fineract_http_server_requests_seconds_*`** với URI normalize (`/api/v1/accounttransfers`, `/api/v1/savingsaccounts/{id}/transactions`, …) + tag `flow` = `X-Business-Flow`.  
+Dashboard BPM dùng metric này (cần **rebuild image** + sync dashboard).
+
+1. Sau deploy image mới:
    ```bash
-   POD=$(kubectl -n npd-fineract get po -l app=fineract-server -o jsonpath='{.items[0].metadata.name}')
-   kubectl -n npd-fineract exec "$POD" -- wget -qO- http://127.0.0.1:8080/fineract-provider/actuator/prometheus \
-     | grep -E 'http_server_requests_seconds_count' | head
+   kubectl -n npd-fineract exec deploy/fineract-server -- wget -qO- http://127.0.0.1:8080/fineract-provider/actuator/prometheus \
+     | grep fineract_http_server_requests_seconds_count | head
    ```
+2. Explore:
+   ```promql
+   topk(20, sum by (uri,flow,status) (rate(fineract_http_server_requests_seconds_count{namespace="npd-fineract"}[5m])))
+   ```
+3. Stock `http_server_requests` vẫn `UNKNOWN` — chỉ để DEBUG, không dùng cho BPM.
 
 ---
 

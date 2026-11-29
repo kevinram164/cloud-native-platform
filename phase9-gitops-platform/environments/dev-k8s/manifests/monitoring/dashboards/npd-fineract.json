@@ -88,7 +88,7 @@
       "gridPos": { "x": 12, "y": 0, "w": 4, "h": 4 },
       "targets": [
         {
-          "expr": "sum(rate(http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*accounttransfer.*\"}[5m])) or vector(0)",
+          "expr": "sum(rate(fineract_http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*accounttransfer.*\"}[5m])) or vector(0)",
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" }
         }
@@ -105,7 +105,7 @@
       "gridPos": { "x": 16, "y": 0, "w": 4, "h": 4 },
       "targets": [
         {
-          "expr": "sum(rate(http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*savingsaccount.*transaction.*\"}[5m])) or vector(0)",
+          "expr": "sum(rate(fineract_http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*savingsaccount.*transaction.*\"}[5m])) or vector(0)",
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" }
         }
@@ -121,7 +121,7 @@
       "gridPos": { "x": 20, "y": 0, "w": 4, "h": 4 },
       "targets": [
         {
-          "expr": "sum(rate(http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*/loans.*\"}[5m])) or vector(0)",
+          "expr": "sum(rate(fineract_http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*/loans.*\"}[5m])) or vector(0)",
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" }
         }
@@ -137,7 +137,7 @@
       "gridPos": { "x": 0, "y": 4, "w": 4, "h": 3 },
       "targets": [
         {
-          "expr": "count(http_server_requests_seconds_count{namespace=\"npd-fineract\"}) or vector(0)",
+          "expr": "count(fineract_http_server_requests_seconds_count{namespace=\"npd-fineract\"}) or count(http_server_requests_seconds_count{namespace=\"npd-fineract\"}) or vector(0)",
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "instant": true
@@ -189,25 +189,25 @@
       "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
       "targets": [
         {
-          "expr": "sum(rate(http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*accounttransfer.*\"}[5m])) or vector(0)",
+          "expr": "sum(rate(fineract_http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*accounttransfer.*\"}[5m])) or vector(0)",
           "legendFormat": "transfer",
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" }
         },
         {
-          "expr": "sum(rate(http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*savingsaccount.*transaction.*\"}[5m])) or vector(0)",
+          "expr": "sum(rate(fineract_http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*savingsaccount.*transaction.*\"}[5m])) or vector(0)",
           "legendFormat": "savings-txn",
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "${datasource}" }
         },
         {
-          "expr": "sum(rate(http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*/loans.*\"}[5m])) or vector(0)",
+          "expr": "sum(rate(fineract_http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*/loans.*\"}[5m])) or vector(0)",
           "legendFormat": "loans",
           "refId": "C",
           "datasource": { "type": "prometheus", "uid": "${datasource}" }
         },
         {
-          "expr": "sum(rate(http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*/clients.*\"}[5m])) or vector(0)",
+          "expr": "sum(rate(fineract_http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*/clients.*\"}[5m])) or vector(0)",
           "legendFormat": "clients",
           "refId": "D",
           "datasource": { "type": "prometheus", "uid": "${datasource}" }
@@ -216,7 +216,7 @@
       "fieldConfig": { "defaults": { "unit": "reqps" } },
       "options": {},
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
-      "description": "Bỏ filter application=fineract (dễ miss label). URI match rộng hơn. or vector(0) tránh No data khi 0 series. Xem panel Top URIs nếu vẫn 0 trong khi Series scraped > 0."
+      "description": "Uses fineract_http_server_requests_* (real path). Stock http_server_requests uri=UNKNOWN with Jersey — rebuild image required."
     },
     {
       "id": 21,
@@ -225,25 +225,25 @@
       "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
       "targets": [
         {
-          "expr": "sum(rate(http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*accounttransfer.*\",status=~\"[45]..\"}[5m])) or vector(0)",
+          "expr": "sum(rate(fineract_http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*accounttransfer.*\",status=~\"[45]..\"}[5m])) or vector(0)",
           "legendFormat": "transfer err",
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" }
         },
         {
-          "expr": "sum(rate(http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*savingsaccount.*transaction.*\",status=~\"[45]..\"}[5m])) or vector(0)",
+          "expr": "sum(rate(fineract_http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*savingsaccount.*transaction.*\",status=~\"[45]..\"}[5m])) or vector(0)",
           "legendFormat": "savings-txn err",
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "${datasource}" }
         },
         {
-          "expr": "sum(rate(http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*/loans.*\",status=~\"[45]..\"}[5m])) or vector(0)",
+          "expr": "sum(rate(fineract_http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*/loans.*\",status=~\"[45]..\"}[5m])) or vector(0)",
           "legendFormat": "loans err",
           "refId": "C",
           "datasource": { "type": "prometheus", "uid": "${datasource}" }
         },
         {
-          "expr": "sum(rate(http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*/clients.*\",status=~\"[45]..\"}[5m])) or vector(0)",
+          "expr": "sum(rate(fineract_http_server_requests_seconds_count{namespace=\"npd-fineract\",uri=~\"(?i).*/clients.*\",status=~\"[45]..\"}[5m])) or vector(0)",
           "legendFormat": "clients err",
           "refId": "D",
           "datasource": { "type": "prometheus", "uid": "${datasource}" }
@@ -257,7 +257,25 @@
     {
       "id": 22,
       "type": "timeseries",
-      "title": "DEBUG — Top URIs (xem label uri thực tế)",
+          {
+      "id": 23,
+      "type": "timeseries",
+      "title": "BPM by X-Business-Flow (fineract_http metric)",
+      "gridPos": { "x": 0, "y": 20, "w": 24, "h": 7 },
+      "targets": [
+        {
+          "expr": "sum(rate(fineract_http_server_requests_seconds_count{namespace=\"npd-fineract\"}[5m])) by (flow)",
+          "legendFormat": "{{flow}}",
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" }
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
+      "options": {},
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "flow tag from X-Business-Flow. Needs new RequestResponseFilter metric image."
+    },
+      "title": "DEBUG — stock http_server_requests URIs (Jersey often UNKNOWN)",
       "gridPos": { "x": 0, "y": 20, "w": 24, "h": 8 },
       "targets": [
         {
@@ -408,6 +426,6 @@
   "timezone": "",
   "title": "NPD Fineract",
   "uid": "npd-fineract",
-  "version": 2,
+  "version": 3,
   "weekStart": ""
 }

@@ -28,7 +28,7 @@ spec:
 
         - alert: FineractTransferErrors
           expr: |
-            sum(rate(http_server_requests_seconds_count{namespace="npd-fineract",application="fineract",uri=~".*accounttransfers.*",status=~"[45].."}[5m])) > 0
+            sum(rate(fineract_http_server_requests_seconds_count{namespace="npd-fineract",uri=~".*accounttransfer.*",status=~"[45].."}[5m])) > 0
           for: 2m
           labels:
             severity: critical
@@ -42,7 +42,7 @@ spec:
 
         - alert: FineractLoanBpmErrors
           expr: |
-            sum(rate(http_server_requests_seconds_count{namespace="npd-fineract",application="fineract",uri=~".*/loans.*",status=~"[45].."}[5m])) > 0
+            sum(rate(fineract_http_server_requests_seconds_count{namespace="npd-fineract",uri=~".*/loans.*",status=~"[45].."}[5m])) > 0
           for: 2m
           labels:
             severity: critical
@@ -56,7 +56,7 @@ spec:
 
         - alert: FineractSavingsTxnErrors
           expr: |
-            sum(rate(http_server_requests_seconds_count{namespace="npd-fineract",application="fineract",uri=~".*savingsaccounts.*/transactions.*",status=~"[45].."}[5m])) > 0
+            sum(rate(fineract_http_server_requests_seconds_count{namespace="npd-fineract",uri=~".*savingsaccount.*transaction.*",status=~"[45].."}[5m])) > 0
           for: 2m
           labels:
             severity: warning
