@@ -15,7 +15,10 @@ agent:
       poll_rate: 10
 
     # --- PostgreSQL (values-postgres-ha.yaml) ---
-    # Cần DB trùng tên user (hoặc set database). Lab: user banking / db banking.
+    # Auth: user banking / database banking (Instana yêu cầu DB auth; field database chỉ để login).
+    # Metrics: sensor thu mọi DB mà user có CONNECT — lab grant thêm fineract_default + fineract_tenants
+    # (xem instana-apply-sensor-credentials.sh). Trace SQL trong APM vẫn từ OTel JDBC (fineract-server),
+    # không phụ thuộc sensor này.
     com.instana.plugin.postgresql:
       user: 'banking'
       password: 'bankingpass'

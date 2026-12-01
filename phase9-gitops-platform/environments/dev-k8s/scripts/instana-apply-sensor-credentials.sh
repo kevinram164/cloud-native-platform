@@ -78,6 +78,48 @@ fi
 echo "==> configuration.yaml preview (passwords redacted)"
 sed -E "s/(password: ').+/\1***'/" "$CFG"
 
+# Instana PG sensor: 1 user auth → cần CONNECT trên mọi DB muốn thấy metrics.
+# Fineract dùng fineract_default / fineract_tenants trên cùng postgres-ha.
+grant_pg_fineract() {
+  local primary pg_pw
+  primary="$(kubectl -n postgres get po -l app.kubernetes.io/component=primary,app.kubernetes.io/name=postgresql \
+    -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  if [[ -z "$primary" ]]; then
+    primary="$(kubectl -n postgres get po -l app.kubernetes.io/name=postgresql \
+      -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  fi
+  if [[ -z "$primary" ]]; then
+    echo "WARN: không thấy pod postgres primary — bỏ qua GRANT fineract_*" >&2
+    return 0
+  fi
+  pg_pw="$(kubectl -n postgres get secret postgres-ha-postgresql \
+    -o jsonpath='{.data.postgres-password}' 2>/dev/null | base64 -d | tr -d '\r' || true)"
+  if [[ -z "$pg_pw" ]]; then
+    echo "WARN: thiếu secret postgres-ha-postgresql — bỏ qua GRANT fineract_*" >&2
+    return 0
+  fi
+  echo "==> GRANT CONNECT (fineract_*) + pg_monitor cho role banking trên ${primary}"
+  kubectl -n postgres exec -i "$primary" -- \
+    env PGPASSWORD="$pg_pw" psql -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL' \
+    || echo "WARN: GRANT fineract_* thất bại — kiểm tra tay trên postgres-ha" >&2
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'banking') THEN
+    EXECUTE 'GRANT CONNECT ON DATABASE fineract_default TO banking';
+    EXECUTE 'GRANT CONNECT ON DATABASE fineract_tenants TO banking';
+    EXECUTE 'GRANT pg_monitor TO banking';
+  END IF;
+END
+$$;
+SQL
+  for db in fineract_default fineract_tenants banking; do
+    kubectl -n postgres exec -i "$primary" -- \
+      env PGPASSWORD="$pg_pw" psql -U postgres -d "$db" -v ON_ERROR_STOP=1 \
+      -c 'GRANT SELECT ON pg_stat_database TO banking;' >/dev/null 2>&1 || true
+  done
+}
+grant_pg_fineract
+
 VALUES="${TMP}/values-sensors.yaml"
 {
   echo "agent:"

@@ -56,6 +56,9 @@ Redis / Postgres / RabbitMQ / Jenkins credentials + Strimzi `/tmp` 64Mi (Instana
 ```bash
 # 1) Push cloud-native-platform → Argo sync infra-strimzi + infra-kafka
 # 2) Sensor config (Rabbit/Jenkins từ Vault; Redis/PG theo values lab)
+#    Script cũng GRANT CONNECT trên fineract_default + fineract_tenants cho role banking
+#    → Instana Infrastructure thấy metrics DB Fineract (cùng postgres-ha).
+#    Trace SQL E2E vẫn từ OTel JDBC trên fineract-server (không cần sensor).
 VAULT_TOKEN=<token> \
   bash phase9-gitops-platform/environments/dev-k8s/scripts/instana-apply-sensor-credentials.sh
 
