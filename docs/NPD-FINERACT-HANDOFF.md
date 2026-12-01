@@ -162,27 +162,35 @@ Mẫu (sau commit `1f9b02d500`):
 
 Code: `BusinessTxnLogger`  
 `fineract-core/.../logging/BusinessTxnLogger.java`  
-Hook: `AccountTransfersWritePlatformServiceImpl`, `SavingsAccountWritePlatformServiceJpaRepositoryImpl`  
-Commit: **`b7c4c951fa`** — **cần rebuild image**.
+Hooks: transfer/deposit/withdraw + **client create**, **loan apply/approve/disburse/repay**.  
+Cần **rebuild image** sau commit có các hook này.
 
 Mẫu kỳ vọng sau deploy:
 
 ```text
 [transfer] SUCCESS id=1234 P2P 51.707đ | Nguyen Van A 000000001 → Tran Thi B 000000002 | ECO-V1-a1b2c3d4
-{"ts":"...","event":"transfer_success","service":"fineract-server","from_client_name":"...","from_account_masked":"...","note":"ECO-V1-...","correlation_id":"...","trace_id":"...","business_flow":"txn.transfer"}
+{"ts":"...","event":"transfer_success",...}
 [deposit] SUCCESS ...
 [withdraw] SUCCESS ...
+[client] SUCCESS create id=4001 | Name … 000000001 | -
+[loan] SUCCESS apply loan=8899 1.000.000đ | Name … loan=8899 | -
+[loan] SUCCESS approve loan=8899 …
+[loan] SUCCESS disburse id=… …
+[loan] SUCCESS repay id=… 150.000đ | Name … loan=8899 | -
 ```
 
 Xem:
 
 ```bash
-kubectl -n npd-fineract logs -f deploy/fineract-server | grep -E '\[transfer\]|\[deposit\]|\[withdraw\]|transfer_success'
+kubectl -n npd-fineract logs -f deploy/fineract-server \
+  | grep -E '\[transfer\]|\[deposit\]|\[withdraw\]|\[loan\]|\[client\]|transfer_success|loan_repay'
 ```
+
+Tech detail (tùy chọn): `FINERACT_LOG_TECH_DETAIL=true` → dòng `[tech] … qs=…`; Hibernate SQL chỉ khi set `LOGGING_LEVEL_ORG_HIBERNATE_SQL=DEBUG` (ồn).
 
 ### C) Access log HTTP
 
-`RequestResponseFilter` — `HTTP METHOD path status= durationMs= flow=`
+`RequestResponseFilter` — `[domain] HTTP METHOD path status= durationMs= flow=` (+ `[tech]` nếu bật)
 
 ### D) Logback + Trace ID
 
