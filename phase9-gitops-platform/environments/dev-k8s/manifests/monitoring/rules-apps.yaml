@@ -1,5 +1,6 @@
 # Alert ứng dụng (team banking/shop/movie) → Alertmanager route nhanh (group_wait 10s, repeat 30m).
-# Triệu chứng chính = 503/5xx (consumer down); kube rule chỉ báo khi desired>0 (không nhầm với scale=0).
+# Banking: cảnh báo theo TỶ LỆ lỗi kéo dài (for 3m + traffic tối thiểu), không báo vài 503 thoáng qua.
+# kube rule chỉ báo khi desired>0 (không nhầm với scale=0).
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -11,10 +12,17 @@ spec:
   groups:
     - name: banking.symptoms
       rules:
+        # Chỉ cảnh báo lỗi thật: tỷ lệ kéo dài + có traffic tối thiểu (bỏ qua vài 503 thoáng qua
+        # khi burst tải làm consumer chậm > RABBITMQ_RESPONSE_TIMEOUT). 4xx nghiệp vụ (hết tiền,
+        # vượt hạn mức) không tính.
         - alert: BankingTransferUnavailable
           expr: |
-            sum(rate(http_requests_total{namespace="npd-banking", status=~"503|504"}[5m])) > 0
-          for: 0m
+            (
+              sum(rate(http_requests_total{namespace="npd-banking", job=~".*api-producer.*", status=~"503|504"}[5m]))
+                / clamp_min(sum(rate(http_requests_total{namespace="npd-banking", job=~".*api-producer.*"}[5m])), 1e-9)
+            ) > 0.05
+            and sum(rate(http_requests_total{namespace="npd-banking", job=~".*api-producer.*"}[5m])) > 0.05
+          for: 3m
           labels:
             severity: critical
             team: banking
@@ -24,16 +32,20 @@ spec:
             # Topology RCA: consumer transfer thường là gốc; api-producer chỉ triệu chứng 503
             deployment: transfer-service
           annotations:
-            summary: "CK P2P gián đoạn — API banking trả 503/504 (kiểm tra transfer-service)"
+            summary: "CK P2P gián đoạn — {{ $value | humanizePercentage }} request 503/504 (transfer-service không trả lời)"
             description: >-
-              Có HTTP 503/504 trên ns npd-banking. Sau release hạn mức ngày: log Kibana logs-bank-*
-              error_code=TRANSFER_DAILY_LIMIT_EXCEEDED / downstream_unavailable.
-              Runbook: Argo rollback image transfer-service (banking-transfer-service).
+              Tỷ lệ 503/504 > 5% liên tục 3 phút (consumer down/treo, hoặc quá tải kéo dài).
+              Kiểm tra: kubectl -n npd-banking get pods; RabbitMQ queue transfer.requests (messages/consumers);
+              Kibana logs-bank-* event=downstream_unavailable. Sau release: Argo rollback transfer-service.
 
         - alert: BankingProducer5xx
           expr: |
-            sum(rate(http_requests_total{namespace="npd-banking", job=~".*api-producer.*", status=~"5.."}[5m])) > 0
-          for: 0m
+            (
+              sum(rate(http_requests_total{namespace="npd-banking", job=~".*api-producer.*", status=~"500|501|502"}[5m]))
+                / clamp_min(sum(rate(http_requests_total{namespace="npd-banking", job=~".*api-producer.*"}[5m])), 1e-9)
+            ) > 0.02
+            and sum(rate(http_requests_total{namespace="npd-banking", job=~".*api-producer.*"}[5m])) > 0.05
+          for: 3m
           labels:
             severity: critical
             team: banking
@@ -42,10 +54,10 @@ spec:
             namespace: npd-banking
             deployment: transfer-service
           annotations:
-            summary: "Banking API 5xx — CK có thể không hoàn tất (transfer-service)"
+            summary: "Banking API lỗi nội bộ 500/502 {{ $value | humanizePercentage }} — CK có thể không hoàn tất"
             description: >-
-              rate 5xx > 0 trên api-producer. Correlate topology transfer-service/npd-banking;
-              Kibana: failure_code / error_code (vd TRANSFER_DAILY_LIMIT_EXCEEDED).
+              500/502 > 2% liên tục 3 phút (lỗi code/producer_error, không phải timeout 503).
+              Kibana: event=producer_error / consumer_error; trace lỗi trong APM api-producer.
 
         # TargetDown / DeploymentUnavailable → Workload* trong rules-aiops-topology.yaml
 ---
