@@ -43,7 +43,10 @@ DNS (hoặc `hosts` trên máy client) trỏ các tên sau về `10.100.1.100`:
 | `npd-alertmanager.co` | `monitoring/kube-prometheus-stack-alertmanager:9093` | platform |
 | `npd-kibana.co` | `observability/kb-kb-http:5601` | platform |
 | `npd-banking.co` | Ingress `npd-banking` (frontend + Kong) | banking-demo |
+| `npd-shop.co` | `npd-shop/shop-web:8080` | npd-shop |
+| `npd-fineract.co` / `npd-mifos.co` | fineract-server / mifos-webapp | npd-fineract |
 | `npd-movie.co` | `npd-movie/movie-web:8080` (public: `cinehome.sellermanager.click` qua Cloudflare Tunnel) | movie-web |
+| `npd-ai-security.co` | `ai-security-lab/chat-web:8080` (Ollama không public) | AI-Cyber-Defense-Platform |
 
 NGINX Plus trên f5-lb cần upstream `10.100.1.46:80` cho các server name trên, kèm `proxy_set_header Host $host` và `X-Forwarded-Proto https`. Với Harbor, đặt `client_max_body_size 0`. Mỗi domain có một file trong `environments/dev-k8s/f5-lb/conf.d/`; cert `/etc/nginx/certs/tls.crt` phải có SAN cho domain mới (hoặc wildcard).
 
