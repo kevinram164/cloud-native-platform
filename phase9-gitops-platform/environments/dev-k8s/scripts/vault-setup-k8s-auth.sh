@@ -6,7 +6,7 @@
 #   bash phase9-gitops-platform/environments/dev-k8s/scripts/vault-setup-k8s-auth.sh
 #
 # Role                SA (namespace)                                      Đọc
-# jenkins-kaniko      jenkins-kaniko (platform)                           platform/harbor, platform/github, platform/alertmanager-telegram (+ cinehome, npd-shop, aiops)
+# jenkins-kaniko      jenkins-kaniko (platform)                           platform/harbor, platform/github, platform/alertmanager-telegram (+ cinehome, npd-shop, fineract, ai-security-lab, aiops)
 # jenkins             jenkins (platform)                                  platform/jenkins, platform/keycloak-clients
 # keycloak            keycloak (keycloak), keycloak-db-init (postgres)     platform/keycloak
 # rabbitmq            rabbitmq (rabbit)                                   rabbitmq/admin
@@ -24,6 +24,7 @@
 # npd-shop-db-init    noli-db-init (postgres)                             npd-shop/noli-db
 # fineract-app        fineract-server (npd-fineract)                      fineract/db
 # fineract-db-init    fineract-db-init (postgres)                         fineract/db
+# ai-security-lab-app chat-api (ai-security-lab)                          ai-security-lab/lab
 set -euo pipefail
 
 : "${VAULT_TOKEN:?export VAULT_TOKEN trước khi chạy}"
@@ -34,6 +35,8 @@ SHOP_NS="${SHOP_NS:-npd-shop}"
 SHOP_SAS="${SHOP_SAS:-gateway,auth-service,catalog-service,order-service,payment-worker}"
 FINERACT_NS="${FINERACT_NS:-npd-fineract}"
 FINERACT_SAS="${FINERACT_SAS:-fineract-server}"
+AI_LAB_NS="${AI_LAB_NS:-ai-security-lab}"
+AI_LAB_SAS="${AI_LAB_SAS:-chat-api}"
 
 vexec() {
   kubectl exec -i -n "${VAULT_NS}" vault-0 -- env VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN="${VAULT_TOKEN}" sh -c "$1"
@@ -75,6 +78,9 @@ path "secret/metadata/aiops/*" { capabilities = ["read", "list"] }
 path "secret/data/fineract/harbor" { capabilities = ["read"] }
 path "secret/data/fineract/harbor-pull" { capabilities = ["read"] }
 path "secret/metadata/fineract/*" { capabilities = ["read", "list"] }
+path "secret/data/ai-security-lab/harbor" { capabilities = ["read"] }
+path "secret/data/ai-security-lab/harbor-pull" { capabilities = ["read"] }
+path "secret/metadata/ai-security-lab/*" { capabilities = ["read", "list"] }
 EOF
 
 policy jenkins <<'EOF'
@@ -142,6 +148,10 @@ policy fineract-db-init <<'EOF'
 path "secret/data/fineract/db" { capabilities = ["read"] }
 EOF
 
+policy ai-security-lab-app <<'EOF'
+path "secret/data/ai-security-lab/lab" { capabilities = ["read"] }
+EOF
+
 role jenkins-kaniko jenkins-kaniko platform jenkins-kaniko
 role jenkins jenkins platform jenkins
 role keycloak keycloak,keycloak-db-init keycloak,postgres keycloak
@@ -158,6 +168,7 @@ role npd-shop-app "${SHOP_SAS}" "${SHOP_NS}" npd-shop-app
 role npd-shop-db-init noli-db-init postgres npd-shop-db-init
 role fineract-app "${FINERACT_SAS}" "${FINERACT_NS}" fineract-app
 role fineract-db-init fineract-db-init postgres fineract-db-init
+role ai-security-lab-app "${AI_LAB_SAS}" "${AI_LAB_NS}" ai-security-lab-app
 
 echo "==> Kiểm tra secret đã seed"
 for p in platform/harbor platform/harbor-pull platform/github platform/jenkins platform/keycloak platform/keycloak-clients \
@@ -165,6 +176,7 @@ for p in platform/harbor platform/harbor-pull platform/github platform/jenkins p
          rabbitmq/admin banking/db banking/rabbitmq \
          cinehome/harbor cinehome/harbor-pull cinehome/app cinehome/movie-db cinehome/cloudflared \
          npd-shop/app npd-shop/noli-db npd-shop/harbor-pull npd-shop/harbor \
-         fineract/db fineract/harbor-pull fineract/harbor; do
+         fineract/db fineract/harbor-pull fineract/harbor \
+         ai-security-lab/harbor-pull ai-security-lab/harbor ai-security-lab/lab; do
   vexec "vault kv get secret/$p >/dev/null 2>&1" && echo "OK      secret/$p" || echo "MISSING secret/$p"
 done
