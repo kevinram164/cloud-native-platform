@@ -1,0 +1,27 @@
+# VolumeSnapshot CRDs + snapshot-controller — ns snapshot-controller
+# Manifests: environments/dev-k8s/manifests/snapshot-controller (kustomize, external-snapshotter v8.6.0)
+# Must be Healthy before storage-rook-ceph-storageclasses (VolumeSnapshotClass needs these CRDs). Manual sync only.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: storage-snapshot-controller
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: phase9-gitops
+    app.kubernetes.io/component: storage
+    platform/environment: dev-k8s
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  project: storage
+  source:
+    repoURL: https://github.com/kevinram164/cloud-native-platform.git
+    targetRevision: main
+    path: phase9-gitops-platform/environments/dev-k8s/manifests/snapshot-controller
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: snapshot-controller
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

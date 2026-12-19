@@ -1,4 +1,4 @@
-# Phase 1 — Low-Level Design: Rook-Ceph trên cụm npd-k8s
+﻿# Phase 1 — Low-Level Design: Rook-Ceph trên cụm npd-k8s
 
 | Mục | Giá trị |
 |-----|---------|
@@ -295,7 +295,7 @@ spec:
 
 RBD `imageFeatures: layering,exclusive-lock,object-map,fast-diff,deep-flatten` (kernel ≥ 5.4). Tên provisioner phụ thuộc prefix của ceph-csi-operator — xác minh ở Phase 5.
 
-VolumeSnapshotClass: `ceph-rbd-snapclass`, `ceph-filesystem-snapclass`, `deletionPolicy: Retain` (production) và bản `Delete` cho test.
+VolumeSnapshotClass: `ceph-rbd-snapclass` (`Retain`) và `ceph-rbd-snapclass-test` (`Delete`); `ceph-filesystem-snapclass` khi bật CephFS. Snapshot CRD + snapshot-controller: external-snapshotter v8.6.0 (khớp sidecar `csi-snapshotter`), ns riêng `snapshot-controller`. Runbook: `07-storageclass-snapshot.md`.
 
 `nfs-csi` không đổi, vẫn là default.
 
@@ -303,11 +303,11 @@ VolumeSnapshotClass: `ceph-rbd-snapclass`, `ceph-filesystem-snapclass`, `deletio
 
 - Namespace `rook-ceph`: label `pod-security.kubernetes.io/enforce=privileged` (cùng audit/warn).
 - AppProject mới `storage`:
-  - `sourceRepos`: repo Git `cloud-native-platform`, `https://charts.rook.io/release`, `https://ceph.github.io/ceph-csi-operator`, nguồn external-snapshotter (chốt ở Phase 5).
-  - `destinations`: `rook-ceph`, `kube-system` (chỉ snapshot-controller nếu đặt ở đó).
-  - `clusterResourceWhitelist`: Namespace, CustomResourceDefinition, ClusterRole/Binding, StorageClass, CSIDriver, VolumeSnapshotClass, PriorityClass (nếu cần), ValidatingWebhookConfiguration (snapshot webhook nếu dùng).
+  - `sourceRepos`: repo Git `cloud-native-platform`, `https://charts.rook.io/release`, `https://ceph.github.io/ceph-csi-operator`. external-snapshotter được kéo qua kustomize remote base trong repo platform, không cần thêm sourceRepo.
+  - `destinations`: `rook-ceph`, `snapshot-controller` (từ Phase 6; cố ý không dùng `kube-system`).
+  - `clusterResourceWhitelist`: Namespace, CustomResourceDefinition, ClusterRole/Binding, StorageClass, VolumeSnapshotClass. CSIDriver do ceph-csi-operator tạo, không qua Argo CD; snapshot v8 không còn validation webhook.
 - Không có secret nào trong Git: keyring, secret CSI do Rook sinh trong cụm.
-- Dashboard: `ssl: true`, không Ingress, đổi mật khẩu admin sau cài đặt, truy cập bằng `kubectl -n rook-ceph port-forward svc/rook-ceph-mgr-dashboard 8443:8443`.
+- Dashboard: `ssl: true`, đổi mật khẩu admin sau cài đặt. Truy cập nội bộ `https://npd-ceph.co` (f5-lb `46-npd-ceph.conf` → HAProxy Ingress `haproxy.org/server-ssl` → mgr active); không qua Cloudflare Tunnel/VIP public. Dự phòng: `kubectl -n rook-ceph port-forward svc/rook-ceph-mgr-dashboard 8443:8443`.
 - Toolbox: chỉ cluster-admin; có thể scale về 0 khi không dùng.
 - Firewall host theo mục 4.3.
 

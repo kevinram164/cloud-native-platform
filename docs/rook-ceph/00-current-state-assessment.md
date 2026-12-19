@@ -1,4 +1,4 @@
-# Phase 0 — Đánh giá hiện trạng (Current State Assessment)
+﻿# Phase 0 — Đánh giá hiện trạng (Current State Assessment)
 
 | Mục | Giá trị |
 |-----|---------|
@@ -434,6 +434,8 @@ Lưu ý: root `argocd/app-of-apps.yaml` include `*-app-of-apps.yaml` — hiện 
 | 2026-12-19 | **[XM] Phase 5 bước 4**: `storage-rook-ceph-pools` Synced/Healthy; `ceph-rbd-pool` Ready, size 3/min 2, failure domain host, `application rbd`, target ratio 0.75; autoscaler sẽ tăng PG 1 → 128; `HEALTH_OK`, 2 PG active+clean; SC không đổi; ServiceMonitor `rook-ceph-mgr`, `rook-ceph-exporter` đã tạo | Bước 4 hoàn tất; còn kiểm tra Prometheus scrape + dashboard |
 | 2026-12-19 | **[XM]** Prometheus (`serviceMonitorSelector: {}`, nhận mọi namespace) scrape `rook-ceph-mgr` (:9283, mgr active) và 3 `rook-ceph-exporter` (:9926) đều `up`; `ceph_health_status` = 0 | Tiêu chí 7 Phase 5 đạt; không cần đổi label ServiceMonitor |
 | 2026-12-19 | **[XM]** Dashboard qua port-forward: 3 host, 3 MON, 2 MGR, 3 OSD; biểu đồ lỗi vì chưa cấu hình Prometheus API. Người dùng yêu cầu dùng HAProxy Ingress như các UI nội bộ khác | Thêm `dashboard.prometheusEndpoint` (svc Prometheus nội bộ) và Ingress `npd-ceph.co` (`ingressClassName: haproxy`, TLS kết thúc ở F5, `server-ssl` tới mgr). Điều kiện: VIP chỉ nội bộ, không Internet; đổi mật khẩu admin |
+| 2026-12-19 | **[XM]** `https://npd-ceph.co` qua f5-lb (`46-npd-ceph.conf`) → HAProxy → mgr: đăng nhập OK, 3 host / 3 MON / 2 MGR / 3 OSD / 2 pool, biểu đồ Prometheus có số liệu. Telemetry hiển thị **Active**; trình duyệt báo "Not secure" (cert chưa có SAN `npd-ceph.co`) | **Phase 5 hoàn tất.** Cần xác nhận telemetry là chủ ý (gửi dữ liệu ẩn danh ra Internet) — nếu không: `ceph telemetry off` |
+| 2026-12-19 | Phase 6 chuẩn bị: external-snapshotter **v8.6.0** (khớp sidecar; ghim image vì manifest upstream ghi v8.5.0) qua kustomize remote base, ns riêng `snapshot-controller` (người dùng chọn thay vì `kube-system`); StorageClass `ceph-rbd` (Retain) / `ceph-rbd-test` (Delete) theo ví dụ Rook v1.21.4, `imageFeatures` đầy đủ (kernel 6.8); VolumeSnapshotClass Retain/Delete; AppProject + đích `snapshot-controller`, whitelist StorageClass/VolumeSnapshotClass. Render + dry-run OK | `07-storageclass-snapshot.md`; **đã phê duyệt**, smoke test trong Phase 6 |
 | 2026-12-19 | Phase 5 chuẩn bị: values 3 chart, AppProject `storage`, 4 Application sync thủ công, pool manifest, `audit-firewall.yml`; render + dry-run OK, chart mặc định `rook-ceph-cluster` sẽ tạo **default StorageClass** `ceph-block` — đã ghi đè `cephBlockPools: []` | `06-rook-ceph-deployment.md`; chưa cài |
 
 Các mục 13.1, 13.5, 13.6, 13.8, 13.9, 13.10 vẫn đang chờ thông tin.
