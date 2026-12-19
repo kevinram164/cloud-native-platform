@@ -35,6 +35,8 @@
   ansible.builtin.dpkg_selections:
     name: "{{ containerd_package }}"
     selection: hold
+  # The package is not really installed in check mode, so dpkg cannot hold it.
+  ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Check for reference containerd config
   ansible.builtin.stat:

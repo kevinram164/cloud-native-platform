@@ -36,6 +36,7 @@
     name: "{{ item }}"
     selection: hold
   loop: [kubeadm, kubelet, kubectl]
+  ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Enable kubelet (it crash-loops until kubeadm join; expected)
   ansible.builtin.service:
