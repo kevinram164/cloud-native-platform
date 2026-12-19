@@ -8,7 +8,7 @@
 #   bash nfs-reuse-prepare.sh                     # chỉ kiểm tra (mặc định)
 #   bash nfs-reuse-prepare.sh --backup /backup    # tar các folder nhỏ quan trọng (vault, DB)
 #   bash nfs-reuse-prepare.sh --apply             # chown theo bảng
-#   bash nfs-reuse-prepare.sh --apply --fresh-observability   # dời observability/*, logging/* (Coroot, OpenSearch cũ) sang _old
+#   bash nfs-reuse-prepare.sh --apply --fresh-observability   # dời logging/* (OpenSearch cũ) sang _old
 set -euo pipefail
 
 SHARE="${NFS_SHARE:-/shares/registry}"
@@ -91,8 +91,9 @@ grep -h '^cluster.id=' "${SHARE}"/kafka/data-0-npd-kafka-dual-role-*/kafka-log*/
   || echo "Không thấy meta.properties — Kafka sẽ chạy cluster mới, đặt pauseReconciliation: false"
 echo
 
-# Coroot (observability/) và OpenSearch (logging/) cũ không dùng lại: ES/Prometheus mới tạo PVC trống
-for ns in observability logging; do
+# OpenSearch cũ (logging/) không dùng lại. observability/ đã được dời sang observability_old_20261003;
+# observability/ hiện tại là PVC Elasticsearch đang chạy — không được đưa vào vòng này.
+for ns in logging; do
   [[ -d "${SHARE}/${ns}" ]] || continue
   echo "=== ${ns} (telemetry cũ, không cần giữ)"
   du -sh "${SHARE}/${ns}"/* 2>/dev/null || true

@@ -1,0 +1,65 @@
+# Phase 9 wave 1 — target PVCs on ceph-rbd (Retain). Applied by hand, not managed by Argo CD:
+# deleting or pruning an Application must never take migrated data with it.
+# Sizes keep the old NFS request; RBD is thin, real usage is what counts against capacity.
+# Runbook: docs/rook-ceph/11-migration.md section 5.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ollama-models-ceph
+  namespace: ai-security-lab
+  labels:
+    npd.io/migration: nfs-to-ceph
+    npd.io/migrated-from: ollama-models
+spec:
+  storageClassName: ceph-rbd
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kube-prometheus-stack-grafana-ceph
+  namespace: monitoring
+  labels:
+    npd.io/migration: nfs-to-ceph
+    npd.io/migrated-from: kube-prometheus-stack-grafana
+spec:
+  storageClassName: ceph-rbd
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+# Name must match what the StatefulSet derives from the Alertmanager CR:
+# <volumeClaimTemplate.metadata.name>-<statefulset>-<ordinal>
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: alertmanager-ceph-db-alertmanager-kube-prometheus-stack-alertmanager-0
+  namespace: monitoring
+  labels:
+    npd.io/migration: nfs-to-ceph
+    npd.io/migrated-from: alertmanager-kube-prometheus-stack-alertmanager-db-alertmanager-kube-prometheus-stack-alertmanager-0
+spec:
+  storageClassName: ceph-rbd
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jenkins-ceph
+  namespace: platform
+  labels:
+    npd.io/migration: nfs-to-ceph
+    npd.io/migrated-from: jenkins
+spec:
+  storageClassName: ceph-rbd
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 8Gi

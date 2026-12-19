@@ -1,6 +1,6 @@
 # Phase 9 — Migrate dữ liệu ứng dụng từ NFS sang Ceph
 
-> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã chuẩn bị, chờ push**. Các đợt migrate chưa bắt đầu.
+> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chuẩn bị (mục 5), chờ duyệt**.
 > Tiền đề: Phase 7 và 8 đóng, Ceph `HEALTH_OK`, alert dung lượng `CephOSDUsageHigh` (70%) đang chạy.
 
 ## 1. WHY
@@ -36,13 +36,18 @@ Ràng buộc giữ nguyên trong suốt Phase 9: không xoá PV/PVC NFS (giữ l
    4. Redis, RabbitMQ, Kafka
    5. PostgreSQL, Vault
    6. Elasticsearch (khi bước 0 đã đưa ES về ~10–12 GB)
-3. **MinIO ở lại NFS** cho tới khi mở rộng Ceph: kể cả sau bước 0, tổng ~104 GB chạm ngưỡng 70%.
+   7. MinIO (cuối cùng, điều kiện ở dưới)
+3. **Mục tiêu cuối: không còn dùng NFS** (người dùng xác nhận 2026-12-19). Không có đĩa OSD mới, nên MinIO chỉ chuyển khi đủ một trong các điều kiện:
+   - dữ liệu MinIO giảm để tổng ≤ ~95 GB (toàn bộ 53 GB nằm ở bucket `movies`, các bucket khác rỗng), hoặc
+   - nới các VMDK OSD hiện có (cả 3 node cùng mức, vì `size 3` trên 3 host bị giới hạn bởi OSD nhỏ nhất) khi datastore còn ≥ 20% trống sau khi nới.
+   - Thực tế 2026-12-20: datastore4 chỉ còn 21.8% trống → nới được ~+17 GB/OSD, không đáng kể. Đề xuất (chưa duyệt): chuyển MinIO khi Ceph ~69% (dưới `nearfull` 85%), không upload phim mới trong giai đoạn này; sau khi tắt NFS (VM `npd-storage` trên datastore2, 402 GB) mới tính dời VM khác sang datastore2 để giải phóng datastore1/4 rồi nới OSD. Ví dụ: Storage vMotion `npd-worker05` (ds1 → ds2, 136 GB) và `npd-worker01` (ds4 → ds2, 128 GB) → mỗi OSD nới được ~+130 GB (150 → ~280 GB) mà mọi datastore vẫn ≥ 20% trống; Ceph dùng được ~280 GB.
+4. Sau khi mọi PVC đã chuyển: quyết định riêng (cần duyệt) về đổi default StorageClass sang `ceph-rbd`, xử lý thư mục mồ côi trên NFS, nơi đặt backup ngoài Ceph (bucket MinIO `backups` không được coi là backup khi nằm trên Ceph), rồi mới tắt NFS.
 
-| Kịch bản | Dữ liệu trên Ceph |
-|----------|------------------:|
-| Đợt 1–5 | ~39 GB |
-| Đợt 1–6 (ES sau bước 0) | ~51 GB |
-| Thêm MinIO | ~104 GB (không làm) |
+| Kịch bản | Dữ liệu trên Ceph | % của 150 GB |
+|----------|------------------:|-------------:|
+| Đợt 1–5 | ~39 GB | 26% |
+| Đợt 1–6 (ES sau bước 0) | ~51 GB | 34% |
+| Đợt 1–7 (MinIO 53 GB, chưa dọn) | ~104 GB | 69% — sát `CephOSDUsageHigh`, không còn chỗ tăng |
 
 Mọi Application quản lý các workload trên đều auto-sync + selfHeal, và app-of-apps cha cũng selfHeal → không scale/patch tay được. Cách dừng ứng dụng và trỏ sang PVC mới cho từng chart sẽ viết ở mục 5 trước đợt 1.
 
@@ -126,4 +131,113 @@ kill $PF; unset PW
 
 ## 5. Quy trình migrate cho từng ứng dụng
 
-Viết trước đợt 1: cách dừng ứng dụng khi Argo selfHeal, tạo PVC `ceph-rbd` tên mới (PVC NFS giữ nguyên), copy + checksum, trỏ chart sang PVC mới (`existingClaim` hoặc đổi template StatefulSet), kiểm tra, rollback về PVC NFS.
+### 5.1 Nguyên tắc
+
+| Vấn đề | Cách xử lý |
+|--------|-----------|
+| Không được xoá PVC NFS, mà tên PVC cũ đã bị chiếm | PVC Ceph mang **tên mới** (`<tên cũ>-ceph`); chart trỏ sang bằng `existingClaim`. StatefulSet do operator quản lý (Alertmanager, Prometheus) thì đổi tên `volumeClaimTemplate` |
+| Argo selfHeal trả replicas về 1 ngay khi scale tay; app-of-apps cha cũng selfHeal nên không sửa tay `syncPolicy` của Application con được | **Commit A** bỏ `automated` của Application trong Git → mới scale tay được |
+| Muốn xem diff trước khi áp | **Commit B** đổi values khi app vẫn tạm dừng → xem diff trong Argo UI → bấm Sync tay |
+| PVC Ceph không được mất theo Application | PVC Ceph tạo bằng tay từ `manifests/rook-ceph/migration/` (Argo không quản lý → xoá/prune app không chạm tới) |
+| PVC NFS do chart tạo trở thành "thừa" khi dùng `existingClaim` → app `OutOfSync` (cần prune) | Gắn annotation `IgnoreExtraneous` + `Prune=false` lên PVC NFS cũ trước khi sync. App đều có `prune: false` |
+| Dữ liệu phải nhất quán | Copy khi workload **đã dừng**; script `rook-ceph-copy-pvc.sh` từ chối chạy nếu còn pod mount PVC, mount nguồn read-only, kiểm md5 từng file |
+| Quay lui | PVC NFS giữ nguyên dữ liệu tại thời điểm cutover; revert commit B là chạy lại trên NFS |
+
+### 5.2 Quy trình một ứng dụng
+
+Mỗi ứng dụng là **một lần duyệt riêng**. Ngoài giờ dùng, không chạy song song hai ứng dụng.
+
+| Bước | Ai | Việc | Kiểm tra |
+|------|----|------|----------|
+| 0 | vận hành | Ghi mốc: pod, PVC, dữ liệu đặc trưng (mục 5.4) | Lưu output |
+| 1 | Git | **Commit A**: xoá khối `automated:` trong file Application | `kubectl -n argocd get application <app> -o jsonpath='{.spec.syncPolicy.automated}'` rỗng |
+| 2 | kubectl | Dừng workload (lệnh ở mục 5.4) | Không còn pod mount PVC |
+| 3 | kubectl | `bash scripts/rook-ceph-copy-pvc.sh <ns> <pvc-nfs> <pvc-ceph>` (xem Job) → thêm `--apply` | Log có `VERIFY_OK`, số entry nguồn = đích |
+| 4 | kubectl | Annotation PVC NFS cũ (chỉ app dùng `existingClaim`) | `kubectl get pvc -o yaml` thấy 2 annotation |
+| 5 | Git | **Commit B**: đổi values sang PVC Ceph | Argo UI: app `OutOfSync`, diff chỉ gồm volume/PVC + replicas |
+| 6 | Argo UI | **Sync** app (tay) → workload chạy lại trên PVC Ceph | Pod `Running`, `claimName` là PVC Ceph |
+| 7 | vận hành | Kiểm tra chức năng (mục 5.4) | So với mốc bước 0 |
+| 8 | Git | **Commit C**: khôi phục khối `automated:` | App `Synced/Healthy` |
+| 9 | kubectl | Xoá Job copy sau khi đã lưu log | — |
+
+Lệnh dùng chung:
+
+```bash
+cd ~/cloud-native-platform/phase9-gitops-platform/environments/dev-k8s
+# Pod nào đang mount PVC nào
+podpvc() { kubectl -n "$1" get pod -o json | jq -r '.items[] | . as $p | .spec.volumes[]? | select(.persistentVolumeClaim) | "\($p.metadata.name)\t\($p.status.phase)\t\(.persistentVolumeClaim.claimName)"'; }
+# Annotation cho PVC NFS cũ (bước 4)
+keep_old_pvc() { kubectl -n "$1" annotate pvc "$2" argocd.argoproj.io/compare-options=IgnoreExtraneous argocd.argoproj.io/sync-options=Prune=false --overwrite; }
+# Capacity Ceph
+kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph df
+```
+
+### 5.3 Chuẩn bị đợt 1 (một lần)
+
+1. Push thay đổi chart Ollama (repo `AI-Cyber-Defense-Platform`: thêm `persistence.existingClaim`, mặc định rỗng → render không đổi, Argo không thấy diff).
+2. Kiểm tra: `ceph health` = `HEALTH_OK`, `ceph df` → `ceph-rbd-pool` gần 0 (đợt 1 chỉ ~2.5 GB dữ liệu).
+3. Tạo 4 PVC Ceph (cần duyệt): `kubectl apply -f manifests/rook-ceph/migration/wave1-pvcs.yaml` → cả 4 `Bound` (`ceph-rbd` là `Immediate`).
+
+### 5.4 Đợt 1 — chi tiết từng ứng dụng
+
+Thứ tự: Ollama → Grafana + Alertmanager (cùng Application) → Jenkins.
+
+**Ollama** (`ai-security-lab`, 1.8 GB, model tải lại được nếu cần)
+
+| | |
+|--|--|
+| Application | `AI-Cyber-Defense-Platform/deploy/dev-k8s/argocd/applications/ollama.yaml` (`ai-lab-ollama`) |
+| Mốc / kiểm tra | `kubectl -n ai-security-lab exec deploy/ollama -- ollama list` (có `qwen2.5:3b`) |
+| Dừng | `kubectl -n ai-security-lab scale deploy/ollama --replicas=0` |
+| Copy | `rook-ceph-copy-pvc.sh ai-security-lab ollama-models ollama-models-ceph` |
+| Bước 4 | `keep_old_pvc ai-security-lab ollama-models` |
+| Commit B | `deploy/dev-k8s/values/values-ollama.yaml`: thêm `persistence.existingClaim: ollama-models-ceph` |
+| Ghi chú | Pod chạy trên `npd-worker05` (taint `workload=ai`): nodeplugin RBD đã tolerate taint này (Phase 5). Hook `ollama-pull-model` chạy lại sau sync, model đã có nên xong nhanh |
+
+**Grafana + Alertmanager** (`monitoring`, Application `observability-kube-prometheus-stack`)
+
+| | Grafana | Alertmanager |
+|--|---------|--------------|
+| Mốc / kiểm tra | `kubectl -n monitoring exec deploy/kube-prometheus-stack-grafana -c grafana -- ls -la /var/lib/grafana` (kích thước `grafana.db`); đăng nhập `npd-grafana.co` | `kubectl -n monitoring exec alertmanager-kube-prometheus-stack-alertmanager-0 -c alertmanager -- amtool --alertmanager.url=http://localhost:9093 silence query` |
+| Dừng | `kubectl -n monitoring scale deploy/kube-prometheus-stack-grafana --replicas=0` | `kubectl -n monitoring patch alertmanager kube-prometheus-stack-alertmanager --type merge -p '{"spec":{"replicas":0}}'` |
+| Copy | `… monitoring kube-prometheus-stack-grafana kube-prometheus-stack-grafana-ceph` | `… monitoring alertmanager-kube-prometheus-stack-alertmanager-db-alertmanager-kube-prometheus-stack-alertmanager-0 alertmanager-ceph-db-alertmanager-kube-prometheus-stack-alertmanager-0` |
+| Bước 4 | `keep_old_pvc monitoring kube-prometheus-stack-grafana` | Không cần (PVC do StatefulSet tạo, không nằm trong Git) |
+| Commit B (`values-kube-prometheus-stack.yaml`) | `grafana.persistence.existingClaim: kube-prometheus-stack-grafana-ceph` | `alertmanager.alertmanagerSpec.storage.volumeClaimTemplate`: thêm `metadata.name: alertmanager-ceph-db`, `storageClassName: ceph-rbd` |
+| Sau sync, kiểm thêm | Pod mount `kube-prometheus-stack-grafana-ceph` | Operator xoá + tạo lại StatefulSet (template PVC bất biến): `kubectl -n monitoring get sts alertmanager-kube-prometheus-stack-alertmanager -o jsonpath='{.spec.volumeClaimTemplates[0].metadata.name}'` = `alertmanager-ceph-db`; pod mount PVC Ceph |
+
+Trong lúc Alertmanager dừng (vài phút), Prometheus giữ alert và gửi lại khi Alertmanager chạy lại; thông báo đến trễ, không mất.
+
+**Jenkins** (`platform`, 673 MB)
+
+| | |
+|--|--|
+| Application | `argocd/applications/platform/jenkins.yaml` (`platform-jenkins`, values nằm ngay trong file) |
+| Mốc / kiểm tra | `kubectl -n platform exec jenkins-0 -c jenkins -- sh -c 'ls /var/jenkins_home/jobs \| wc -l'`; đăng nhập SSO; chạy 1 pipeline |
+| Trước khi dừng | Không có build đang chạy (Manage Jenkins → Prepare for Shutdown) |
+| Dừng | `kubectl -n platform scale sts/jenkins --replicas=0` |
+| Copy | `… platform jenkins jenkins-ceph` |
+| Bước 4 | `keep_old_pvc platform jenkins` |
+| Commit B | `persistence.existingClaim: jenkins-ceph` trong `helm.values` |
+
+### 5.5 Acceptance criteria (mỗi ứng dụng)
+
+1. Job copy: `VERIFY_OK`, số entry nguồn = đích, owner/mode thư mục gốc giống nhau.
+2. Pod chạy với `claimName` = PVC Ceph; PVC NFS cũ vẫn `Bound`, không pod nào dùng.
+3. Kiểm tra chức năng ở mục 5.4 khớp mốc bước 0.
+4. Application `Synced/Healthy` sau commit C (PVC cũ không làm app `OutOfSync`).
+5. Ceph `HEALTH_OK`, không alert Ceph mới; `ceph df` tăng đúng cỡ dữ liệu đã chép.
+
+### 5.6 Rollback (mỗi ứng dụng)
+
+- Trước bước 6: chỉ cần khôi phục `automated` (commit C) — Argo trả replicas về 1 trên PVC NFS cũ. PVC Ceph để đó hoặc dọn sau.
+- Sau bước 6: revert commit B → sync → workload quay về PVC NFS (dữ liệu tại thời điểm cutover). Thay đổi ghi trên Ceph sau cutover sẽ mất, trừ khi chép ngược lại bằng cùng script (đảo nguồn/đích, workload dừng) — script chỉ cho phép đích là `ceph-rbd*`, chép ngược phải sửa tay.
+- Alertmanager: revert commit B → operator tạo lại StatefulSet với template cũ → gắn lại PVC NFS cũ.
+
+### 5.7 Rủi ro đợt 1
+
+| Rủi ro | Giảm thiểu |
+|--------|-----------|
+| Operator không gắn đúng volume khi đổi tên `volumeClaimTemplate` | Kiểm diff trong Argo UI trước khi sync; kiểm `volumeMounts` sau sync; revert commit B |
+| Namespace áp Pod Security `restricted` chặn pod copy chạy root | Script kiểm label `enforce` trước khi tạo Job |
+| Quên commit C → app không tự sync nữa | Bước 8 là điều kiện đóng ứng dụng; `kubectl -n argocd get applications.argoproj.io -o json \| jq …` (lệnh ở mục kiểm kê) liệt kê app `auto=false` |
+| Commit B bị push khi chưa copy | Thứ tự bước trong 5.2; commit B chỉ làm sau khi Job có `VERIFY_OK` |
