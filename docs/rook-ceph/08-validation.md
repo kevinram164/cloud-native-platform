@@ -262,13 +262,15 @@ PV nào còn sót của `ceph-rbd` (Retain) → dùng cách dọn ở A1 (patch 
 | A4 RWO Multi-Attach | ✅ Đạt | Pod thứ hai trên worker04 kẹt `ContainerCreating`, `FailedAttachVolume: Multi-Attach error ... already used by pod(s) a3` |
 | A5 Snapshot Retain | ✅ Đạt | Xoá VolumeSnapshot → VolumeSnapshotContent (`Retain`) + image `csi-snap-*` còn; patch `Delete` + xoá content → dọn sạch qua CSI |
 | A6 Raw block | ✅ Đạt | `/dev/xvda` là block device (`brw-rw----`), `dd` 10 MB không lỗi (không phải số đo hiệu năng — chưa `oflag=direct`) |
-| T6.1 randwrite 4k qd32 | ✅ | 3,473 IOPS, lat avg 9.2 ms, p99 25 ms |
-| T6.2 randread 4k qd32 | ⚠️ không hợp lệ | 47.7k IOPS — phóng đại: file chưa ghi kín, ext4 trả 0 cho vùng unwritten (lat 2–20 µs). Chạy lại với job đã prefill |
-| T6.3 randrw 70/30 | ⚠️ một phần | read 4,964 / write 2,132 IOPS; phần read phóng đại cùng lý do T6.2 |
-| T6.4 seqwrite 1M | ✅ | 266 MiB/s (backend ~800 MB/s với replica 3), lat avg 60 ms |
-| T6.5 seqread 1M | ✅ | 503 MiB/s; có thể một phần từ BlueStore cache (file 4 GiB < tổng cache 3 OSD) |
-| T6.6 randwrite 4k qd1 | ✅ | 474 IOPS, lat avg 2.1 ms, p99 5.8 ms |
-| T6.7 fdatasync 4k | ✅ sát ngưỡng | 133 IOPS, sync avg 7.4 ms, p99 19.3 ms (ngưỡng lưu ý 20 ms) |
+| T6.1 randwrite 4k qd32 | ✅ | 3,506 IOPS, lat avg 9.1 ms, p99 24 ms |
+| T6.2 randread 4k qd32 | ✅ | 14.2k IOPS (55.6 MiB/s), lat avg 2.2 ms, p99 6.5 ms |
+| T6.3 randrw 70/30 4k qd16 | ✅ | read 3,817 IOPS (p99 6.1 ms) / write 1,639 IOPS (p99 14.4 ms) |
+| T6.4 seqwrite 1M | ✅ | 270 MiB/s (backend ~800 MB/s với replica 3), lat avg 59 ms; prefill 238 MiB/s |
+| T6.5 seqread 1M | ✅ | 642 MiB/s; có thể một phần từ BlueStore cache (file 4 GiB < tổng cache 3 OSD) |
+| T6.6 randwrite 4k qd1 | ✅ | 463 IOPS, lat avg 2.15 ms, p99 5.9 ms |
+| T6.7 fdatasync 4k | ✅ sát ngưỡng | 141 IOPS, sync avg 7.0 ms, p99 18.2 ms (ngưỡng lưu ý 20 ms) |
+
+Lần 2 (2026-12-19 22:23, job có prefill) là số chính thức. Lần 1 bị loại vì randread đo trên file chưa ghi kín (47.7k IOPS, phóng đại bởi ext4 unwritten extents); các bài ghi giữa hai lần chênh < 5%.
 | C1 MGR failover | | thời gian chuyển: |
 | C2 MON loss | | |
 | C3 OSD loss | | thời gian degraded: |
