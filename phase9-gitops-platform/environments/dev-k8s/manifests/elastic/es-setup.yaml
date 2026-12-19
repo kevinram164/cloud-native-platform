@@ -1,5 +1,6 @@
 # es-setup (idempotent): ILM logs-retention-7d, index template logs-bank/shop/movie/infra/system (replicas 0),
-# replicas 0 cho data stream APM (1 node → green), role grafana_reader + user grafana (Grafana datasource).
+# replicas 0 cho data stream APM (1 node → green), ILM traces-apm-retention-2d cho traces-apm-default,
+# role grafana_reader + user grafana (Grafana datasource).
 # Chạy mỗi lần sync (hook Sync, wave 0 cùng CR, script tự chờ ES) và hằng ngày 03:00 (CronJob).
 # Mật khẩu: elastic từ Secret ECK es-es-elastic-user; grafana từ Vault secret/platform/elastic (grafana_password).
 apiVersion: v1
@@ -24,6 +25,9 @@ data:
     CTX.verify_mode = ssl.CERT_NONE
     LOG_PREFIXES = ["logs-bank", "logs-shop", "logs-movie", "logs-infra", "logs-system"]
     APM_PREFIXES = ("traces-apm", "logs-apm", "metrics-apm")
+    TRACES_POLICY = "traces-apm-retention-2d"
+    TRACES_CUSTOM = "traces-apm@custom"
+    TRACES_STREAM = "traces-apm-default"
 
 
     def call(method, path, body=None, ok=(200,)):
@@ -61,6 +65,13 @@ data:
             "delete": {"min_age": "7d", "actions": {"delete": {}}},
         }}})
         print("ILM logs-retention-7d OK")
+
+        # Default APM trace policy keeps rollover 50 GB + 10 days (~120 GB on a single node)
+        call("PUT", "/_ilm/policy/" + TRACES_POLICY, {"policy": {"phases": {
+            "hot": {"actions": {"rollover": {"max_age": "1d", "max_primary_shard_size": "10gb"}}},
+            "delete": {"min_age": "2d", "actions": {"delete": {}}},
+        }}})
+        print("ILM", TRACES_POLICY, "OK")
 
         # priority 500 > template built-in logs-*-* (100, data stream) → logs-bank-YYYY.MM.DD là index thường
         npd_logs_template = {
@@ -108,9 +119,22 @@ data:
             if any(p.startswith(APM_PREFIXES) for p in it.get("index_patterns", [])):
                 customs.update(c for c in it.get("composed_of", []) if c.endswith("@custom"))
         for c in sorted(customs):
-            call("PUT", "/_component_template/" + c,
-                 {"template": {"settings": {"index": {"number_of_replicas": 0}}}})
-        print("APM @custom replicas 0:", len(customs))
+            index = {"number_of_replicas": 0}
+            if c == TRACES_CUSTOM:
+                index["lifecycle"] = {"name": TRACES_POLICY}
+            call("PUT", "/_component_template/" + c, {"template": {"settings": {"index": index}}})
+        print("APM @custom replicas 0:", len(customs), "| traces policy:", TRACES_CUSTOM in customs)
+
+        # The new policy only applies to backing indices created after the template change.
+        # Older backing indices keep their policy and are deleted by it.
+        _, ds = call("GET", "/_data_stream/" + TRACES_STREAM, ok=(200, 404))
+        for d in ds.get("data_streams", []):
+            write = d["indices"][-1]["index_name"]
+            _, s = call("GET", f"/{write}/_settings/index.lifecycle.name")
+            current = s.get(write, {}).get("settings", {}).get("index", {}).get("lifecycle", {}).get("name")
+            if TRACES_CUSTOM in customs and current != TRACES_POLICY:
+                call("POST", f"/{TRACES_STREAM}/_rollover")
+                print("rollover", TRACES_STREAM, "(write index policy was", current, ")")
         call("PUT", "/traces-apm*,logs-apm*,metrics-apm*,logs-*/_settings?expand_wildcards=all&allow_no_indices=true",
              {"index": {"number_of_replicas": 0}}, ok=(200, 404))
 

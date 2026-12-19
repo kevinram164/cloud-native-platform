@@ -63,6 +63,10 @@ config:
         - key: deployment.environment
           value: dev-k8s
           action: insert
+    # Only the Elastic APM branch is sampled: 100% traces filled ~10 GB/day in Elasticsearch.
+    # Hash on trace ID keeps or drops whole traces; spanmetrics and Instana still get 100%.
+    probabilistic_sampler/apm:
+      sampling_percentage: 10
   connectors:
     spanmetrics:
       histogram:
@@ -113,7 +117,11 @@ config:
       traces:
         receivers: [otlp]
         processors: [memory_limiter, k8sattributes, resource, batch]
-        exporters: [otlp/apm, otlp/instana, spanmetrics]
+        exporters: [otlp/instana, spanmetrics]
+      traces/apm:
+        receivers: [otlp]
+        processors: [memory_limiter, k8sattributes, resource, probabilistic_sampler/apm, batch]
+        exporters: [otlp/apm]
       metrics/spanmetrics:
         receivers: [spanmetrics]
         exporters: [prometheus]

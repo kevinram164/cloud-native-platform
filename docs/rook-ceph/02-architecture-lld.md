@@ -362,6 +362,8 @@ return hs
 
 Tương tự cho `CephBlockPool`, `CephFilesystem` (`status.phase == "Ready"`). `HEALTH_WARN` được coi là Healthy để không chặn sync vì cảnh báo nhỏ (ví dụ clock skew) — nhưng vẫn có alert Prometheus.
 
+**Quyết định 2026-12-19: không làm.** Người dùng không gom Ceph vào app-of-apps; 7 Application `storage-*` tiếp tục apply tay từ `argocd/applications/storage/`, sync tay. Không thêm Lua vào `argocd-cm` (Argo CD v3.5.3 đã có sẵn health check `CephCluster`). Phase 9 chuyển thành migrate dữ liệu NFS → Ceph.
+
 Chặn xoá: `prune: false` trên mọi Application storage; annotation `Delete=false,Prune=false` trên CephCluster/pool/filesystem/StorageClass; Application **không** gắn finalizer `resources-finalizer.argocd.argoproj.io`. Thao tác xoá chỉ làm thủ công theo runbook có phê duyệt.
 
 Lưu ý: root `argocd/app-of-apps.yaml` include `*-app-of-apps.yaml`; nếu sau này apply root, `storage-app-of-apps.yaml` sẽ được nhận tự động — chấp nhận được vì app-of-apps storage không bật automated.

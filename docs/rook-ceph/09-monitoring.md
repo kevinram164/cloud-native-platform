@@ -1,6 +1,6 @@
 # Phase 8 — Monitoring và alerting cho Rook-Ceph
 
-> Trạng thái: **đã phê duyệt phạm vi** (2026-12-19). Chưa apply; từng bước cần xác nhận output.
+> Trạng thái: **đã triển khai, đóng** (2026-12-19). Tiêu chí 1–3, 5 đạt; tiêu chí 4 (tin Telegram FIRING/RESOLVED) chưa xác nhận khi đóng.
 > Tiền đề: Phase 7 hoàn tất, Ceph `HEALTH_OK`, ServiceMonitor `rook-ceph-mgr` / `rook-ceph-exporter` đã `up` (Phase 5).
 
 ## 1. WHY
@@ -60,6 +60,8 @@ Nhãn giống các rule hiện có (`team: infra`, `namespace`, `deployment`/`po
 | OSD device details | Chi tiết 1 OSD |
 | Ceph Pools Overview | Dung lượng, IOPS theo pool |
 | Ceph Pool Details | Chi tiết 1 pool |
+
+Cùng lý do, hàng "Physical Device …" trong **OSD device details** và có thể vài panel host trong **Ceph Cluster - Advanced** trống (đã thấy 2026-12-19) — giới hạn đã biết, dùng dashboard Node Exporter cho disk của node. Hàng "OSD Performance" vẫn có dữ liệu.
 
 Không lấy `hosts-overview` / `host-details`: chúng nối metric Ceph với node-exporter theo `instance` = hostname, còn ở đây `instance` là `IP:9100` → panel trống. Xem node bằng dashboard "Node Exporter" có sẵn của kube-prometheus-stack.
 
