@@ -71,30 +71,9 @@
         mode: "0644"
       notify: Restart systemd-resolved
 
-# Same time client as the existing nodes (systemd-timesyncd); installing chrony would remove it.
-- name: Configure NTP servers for systemd-timesyncd
-  when: ntp_servers | length > 0
-  block:
-    - name: Create timesyncd drop-in directory
-      ansible.builtin.file:
-        path: /etc/systemd/timesyncd.conf.d
-        state: directory
-        mode: "0755"
-
-    - name: Write timesyncd drop-in
-      ansible.builtin.copy:
-        dest: /etc/systemd/timesyncd.conf.d/90-npd-storage.conf
-        content: |
-          [Time]
-          NTP={{ ntp_servers | join(' ') }}
-        mode: "0644"
-      notify: Restart systemd-timesyncd
-
-- name: Enable systemd-timesyncd
-  ansible.builtin.service:
-    name: systemd-timesyncd
-    state: started
-    enabled: true
+- name: Time synchronisation (chrony)
+  ansible.builtin.import_tasks: time.yml
+  tags: [time]
 
 - name: Disable active swap
   ansible.builtin.command: swapoff -a

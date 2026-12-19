@@ -1,0 +1,58 @@
+---
+# Ceph MONs tolerate only 50 ms skew between each other (mon_clock_drift_allowed). systemd-timesyncd
+# (SNTP, 34 min poll over Internet) let the storage VMs drift past that, so storage nodes use chrony.
+# Application nodes keep systemd-timesyncd; this file only runs on storage_nodes.
+- name: Install chrony (replaces systemd-timesyncd)
+  ansible.builtin.apt:
+    name: chrony
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Configure explicit NTP sources for chrony
+  ansible.builtin.copy:
+    dest: /etc/chrony/sources.d/90-npd-storage.sources
+    content: |
+      {% for s in ntp_servers %}
+      server {{ s }} iburst maxpoll 8
+      {% endfor %}
+    mode: "0644"
+  when: ntp_servers | length > 0
+  notify: Restart chrony
+
+- name: Remove explicit NTP sources when none are defined (Ubuntu default pools apply)
+  ansible.builtin.file:
+    path: /etc/chrony/sources.d/90-npd-storage.sources
+    state: absent
+  when: ntp_servers | length == 0
+  notify: Restart chrony
+
+- name: Chrony tuning for Ceph MON hosts
+  ansible.builtin.copy:
+    dest: /etc/chrony/conf.d/90-npd-storage.conf
+    content: |
+      # Step only for large offsets right after boot; otherwise slew so MON timestamps never jump.
+      makestep 1.0 3
+      # Keep the hardware clock in sync for clean VM reboots.
+      rtcsync
+    mode: "0644"
+  notify: Restart chrony
+
+- name: Chrony is enabled and running
+  ansible.builtin.service:
+    name: chrony
+    state: started
+    enabled: true
+  # The unit does not exist yet in check mode because the package was not really installed.
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Gather package facts
+  ansible.builtin.package_facts:
+
+- name: systemd-timesyncd is stopped and masked if still installed
+  ansible.builtin.systemd:
+    name: systemd-timesyncd
+    state: stopped
+    enabled: false
+    masked: true
+  when: "'systemd-timesyncd' in ansible_facts.packages"

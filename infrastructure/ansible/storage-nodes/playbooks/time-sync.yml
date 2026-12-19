@@ -1,0 +1,71 @@
+---
+# Switch storage nodes from systemd-timesyncd to chrony, one node at a time, keeping MON quorum.
+# Only the time tasks of role "common" run; nothing else on the node changes.
+#   ansible-playbook playbooks/time-sync.yml --check --diff     # preview
+#   ansible-playbook playbooks/time-sync.yml                    # apply (after approval)
+
+- name: Switch storage nodes to chrony
+  hosts: storage_nodes
+  serial: 1
+  become: true
+  gather_facts: true
+  vars:
+    tools: "kubectl --kubeconfig {{ admin_kubeconfig }} -n rook-ceph exec deploy/rook-ceph-tools --"
+  pre_tasks:
+    - name: MON quorum is complete before touching this node
+      ansible.builtin.command: "{{ tools }} ceph quorum_status -f json"
+      delegate_to: "{{ control_plane_host }}"
+      register: ts_quorum_before
+      changed_when: false
+      check_mode: false
+      failed_when: (ts_quorum_before.stdout | from_json).quorum_names | length != 3
+
+  tasks:
+    - name: Apply chrony configuration
+      ansible.builtin.include_role:
+        name: common
+        tasks_from: time.yml
+
+    - name: Apply pending restarts now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait until chrony is synchronised (offset < 10 ms, up to 5 min)
+      ansible.builtin.command: chronyc waitsync 30 0.01
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Chrony tracking
+      ansible.builtin.command: chronyc -n tracking
+      register: ts_tracking
+      changed_when: false
+      check_mode: false
+
+    - name: Show tracking
+      ansible.builtin.debug:
+        msg: "{{ ts_tracking.stdout_lines | select('search', 'Reference ID|System time|Last offset|Leap status') | list }}"
+
+  post_tasks:
+    - name: MON quorum still complete after this node
+      ansible.builtin.command: "{{ tools }} ceph quorum_status -f json"
+      delegate_to: "{{ control_plane_host }}"
+      register: ts_quorum_after
+      changed_when: false
+      check_mode: false
+      failed_when: (ts_quorum_after.stdout | from_json).quorum_names | length != 3
+
+- name: Report Ceph time skew
+  hosts: control_plane
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Ceph time-sync-status
+      ansible.builtin.command: >-
+        kubectl --kubeconfig {{ admin_kubeconfig }} -n rook-ceph exec deploy/rook-ceph-tools --
+        ceph time-sync-status -f json
+      register: ts_status
+      changed_when: false
+      check_mode: false
+
+    - name: Skew per MON (seconds; Ceph warns above 0.05)
+      ansible.builtin.debug:
+        msg: "{{ (ts_status.stdout | from_json).time_skew_status | dict2items | map(attribute='key') | zip((ts_status.stdout | from_json).time_skew_status | dict2items | map(attribute='value.skew')) | list }}"
