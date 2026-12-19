@@ -9,6 +9,7 @@ metadata:
   namespace: ai-security-lab
   labels:
     npd.io/migration: nfs-to-ceph
+  annotations:
     npd.io/migrated-from: ollama-models
 spec:
   storageClassName: ceph-rbd
@@ -24,6 +25,7 @@ metadata:
   namespace: monitoring
   labels:
     npd.io/migration: nfs-to-ceph
+  annotations:
     npd.io/migrated-from: kube-prometheus-stack-grafana
 spec:
   storageClassName: ceph-rbd
@@ -41,6 +43,7 @@ metadata:
   namespace: monitoring
   labels:
     npd.io/migration: nfs-to-ceph
+  annotations:
     npd.io/migrated-from: alertmanager-kube-prometheus-stack-alertmanager-db-alertmanager-kube-prometheus-stack-alertmanager-0
 spec:
   storageClassName: ceph-rbd
@@ -56,6 +59,7 @@ metadata:
   namespace: platform
   labels:
     npd.io/migration: nfs-to-ceph
+  annotations:
     npd.io/migrated-from: jenkins
 spec:
   storageClassName: ceph-rbd
