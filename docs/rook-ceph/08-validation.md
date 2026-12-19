@@ -1,0 +1,294 @@
+# Phase 7 — Kiểm thử và nghiệm thu Rook-Ceph
+
+> Trạng thái: **đã phê duyệt** (2026-12-19) nhóm A + B; nhóm C (gồm C5, chạy cuối, ngoài giờ cao điểm) xác nhận từng bài trước khi chạy.
+> Tiền đề: Phase 6 hoàn tất, namespace `ceph-smoke` đã dọn sạch (không PV `ceph-rbd-test`, `rbd ls ceph-rbd-pool` rỗng).
+
+## 1. WHY
+
+Phase 5–6 chứng minh cluster **chạy được**. Phase 7 chứng minh nó **đáng tin để chứa dữ liệu thật** trước khi migrate từ NFS (Phase 10):
+
+- Các hành vi Kubernetes mà ứng dụng stateful phụ thuộc: Retain, mở rộng online, RWO, di chuyển pod, snapshot Retain.
+- Hiệu năng nền (baseline) để so sánh sau này và để quyết định workload nào nên chuyển.
+- Hành vi khi hỏng một thành phần: dữ liệu còn, I/O tiếp tục, cluster tự hồi phục.
+
+## 2. Nguyên tắc an toàn
+
+- Mọi kiểm thử chạy trong namespace riêng **`ceph-test`**; không đụng PVC/PV ứng dụng, không đụng `nfs-csi`.
+- **fio chỉ trên PVC test** (`ceph-rbd-test`). Không chạy fio trên NFS — NFS là storage production dùng chung.
+- **Nhóm C (sự cố)** chỉ chạy khi `HEALTH_OK` + mọi PG `active+clean`, **từng bài một**, mỗi bài cần xác nhận riêng, và phải về lại `HEALTH_OK` trước bài kế tiếp.
+- Không cordon/drain node ứng dụng; không `rbd rm`, `ceph osd purge`, `wipefs` hay bất kỳ lệnh phá huỷ nào.
+- Không kiểm thử mất 2 node/2 OSD cùng lúc: với `min_size 2` I/O sẽ **dừng** — đó là thiết kế, không cần chứng minh trên cluster thật.
+
+## 3. Bước 0 — Tiền kiểm (read-only)
+
+```bash
+TOOLS="kubectl -n rook-ceph exec deploy/rook-ceph-tools --"
+$TOOLS ceph status                                   # HEALTH_OK, 3/3 OSD up/in
+$TOOLS ceph pg stat                                  # 100% active+clean
+$TOOLS ceph osd pool autoscale-status | grep ceph-rbd-pool   # PG_NUM đã lên 128 (hết scaling)
+kubectl get ns ceph-smoke                            # NotFound
+kubectl get pv | grep -c ceph-rbd                    # 0
+$TOOLS rbd ls ceph-rbd-pool                          # rỗng
+kubectl create ns ceph-test
+```
+
+## 4. Nhóm A — Chức năng
+
+Biến dùng chung:
+
+```bash
+NS=ceph-test
+TOOLS="kubectl -n rook-ceph exec deploy/rook-ceph-tools --"
+pod() {  # pod <name> <pvc> [node]
+cat <<EOF | kubectl -n $NS apply -f -
+apiVersion: v1
+kind: Pod
+metadata: { name: $1 }
+spec:
+  ${3:+nodeName: $3}
+  containers:
+    - name: c
+      image: busybox:1.36
+      command: ["sh", "-c", "sleep 36000"]
+      volumeMounts: [{ name: d, mountPath: /data }]
+  volumes: [{ name: d, persistentVolumeClaim: { claimName: $2 } }]
+EOF
+}
+pvc() {  # pvc <name> <storageclass> <size>
+cat <<EOF | kubectl -n $NS apply -f -
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: $1 }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: $2
+  resources: { requests: { storage: $3 } }
+EOF
+}
+```
+
+### A1 — `ceph-rbd` (Retain): xoá PVC không mất dữ liệu
+
+```bash
+pvc retain ceph-rbd 2Gi; pod a1 retain
+kubectl -n $NS wait pod/a1 --for=condition=Ready --timeout=180s
+kubectl -n $NS exec a1 -- sh -c 'echo retain-ok > /data/f && sync'
+PV=$(kubectl -n $NS get pvc retain -o jsonpath='{.spec.volumeName}')
+IMG=$(kubectl get pv $PV -o jsonpath='{.spec.csi.volumeAttributes.imageName}'); echo $PV $IMG
+kubectl -n $NS delete pod a1 && kubectl -n $NS delete pvc retain
+kubectl get pv $PV                                    # STATUS Released
+$TOOLS rbd ls ceph-rbd-pool | grep $IMG               # image vẫn còn
+```
+
+Đạt: PV `Released`, RBD image còn nguyên.
+
+Dọn (chuẩn cho PV Retain — để provisioner tự xoá, không `rbd rm` tay):
+
+```bash
+kubectl patch pv $PV -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
+sleep 15; kubectl get pv $PV                          # NotFound
+$TOOLS rbd ls ceph-rbd-pool | grep -c $IMG            # 0
+```
+
+### A2 — Mở rộng online
+
+```bash
+pvc expand ceph-rbd-test 2Gi; pod a2 expand
+kubectl -n $NS wait pod/a2 --for=condition=Ready --timeout=180s
+kubectl -n $NS exec a2 -- df -h /data                 # ~2G
+kubectl -n $NS patch pvc expand -p '{"spec":{"resources":{"requests":{"storage":"4Gi"}}}}'
+sleep 30
+kubectl -n $NS get pvc expand                         # CAPACITY 4Gi
+kubectl -n $NS exec a2 -- df -h /data                 # ~4G, pod không restart
+```
+
+Đạt: dung lượng mới thấy trong pod, `RESTARTS` = 0.
+
+### A3 — Di chuyển pod sang node khác (giữ dữ liệu)
+
+```bash
+pvc move ceph-rbd-test 1Gi; pod a3 move npd-worker02
+kubectl -n $NS wait pod/a3 --for=condition=Ready --timeout=180s
+kubectl -n $NS exec a3 -- sh -c 'echo move-ok > /data/f && sync'
+kubectl -n $NS delete pod a3 --wait
+pod a3 move npd-worker03
+kubectl -n $NS wait pod/a3 --for=condition=Ready --timeout=180s
+kubectl -n $NS exec a3 -- cat /data/f                  # move-ok
+```
+
+Đạt: dữ liệu theo volume sang node mới; thời gian detach/attach ghi lại.
+
+### A4 — RWO chặn mount đồng thời trên 2 node
+
+```bash
+pod a4 move npd-worker04                              # PVC "move" đang dùng bởi a3 trên worker03
+sleep 60; kubectl -n $NS describe pod a4 | grep -iE "multi-attach|FailedAttach"
+kubectl -n $NS delete pod a4
+```
+
+Đạt: `a4` kẹt `ContainerCreating` với `Multi-Attach error` — RWO bảo vệ khỏi ghi đồng thời (khác NFS).
+
+### A5 — Snapshot `Retain`
+
+```bash
+cat <<EOF | kubectl -n $NS apply -f -
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata: { name: a5 }
+spec:
+  volumeSnapshotClassName: ceph-rbd-snapclass
+  source: { persistentVolumeClaimName: move }
+EOF
+kubectl -n $NS wait volumesnapshot/a5 --for=jsonpath='{.status.readyToUse}'=true --timeout=120s
+VSC=$(kubectl -n $NS get volumesnapshot a5 -o jsonpath='{.status.boundVolumeSnapshotContentName}')
+kubectl -n $NS delete volumesnapshot a5
+kubectl get volumesnapshotcontent $VSC                # vẫn còn (Retain)
+kubectl patch volumesnapshotcontent $VSC --type merge -p '{"spec":{"deletionPolicy":"Delete"}}'
+kubectl delete volumesnapshotcontent $VSC             # dọn qua CSI, không rbd rm tay
+```
+
+Đạt: VolumeSnapshotContent còn sau khi xoá VolumeSnapshot; dọn qua CSI thành công.
+
+### A6 — Raw block (`volumeMode: Block`)
+
+```bash
+cat <<EOF | kubectl -n $NS apply -f -
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: block }
+spec:
+  accessModes: [ReadWriteOnce]
+  volumeMode: Block
+  storageClassName: ceph-rbd-test
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: a6 }
+spec:
+  containers:
+    - name: c
+      image: busybox:1.36
+      command: ["sh", "-c", "sleep 36000"]
+      volumeDevices: [{ name: d, devicePath: /dev/xvda }]
+  volumes: [{ name: d, persistentVolumeClaim: { claimName: block } }]
+EOF
+kubectl -n $NS wait pod/a6 --for=condition=Ready --timeout=180s
+kubectl -n $NS exec a6 -- ls -l /dev/xvda
+```
+
+Đạt: thiết bị block xuất hiện trong pod.
+
+## 5. Nhóm B — Hiệu năng (baseline)
+
+```bash
+kubectl -n $NS apply -f docs/rook-ceph/validation/fio-job.yaml
+# Theo dõi song song ở terminal khác:
+watch -n5 "$TOOLS ceph status | sed -n '/io:/,\$p'"
+kubectl -n $NS logs -f job/fio                       # ~7–8 phút
+kubectl -n $NS delete job fio && kubectl -n $NS delete pvc fio
+```
+
+Ghi kết quả vào bảng mục 8. Đây là **baseline**, không có ngưỡng tuyệt đối vì 3 OSD là đĩa ảo trên cùng một host ESXi. Tham chiếu để đánh giá:
+
+| Bài | Ý nghĩa | Mức cần lưu ý |
+|-----|---------|--------------|
+| T6.6 randwrite 4k qd1 | Độ trễ ghi đơn luồng (1 write = 3 replica + ack) | trung bình > 10 ms: database nhỏ vẫn chạy nhưng chậm hơn NFS async |
+| T6.7 fdatasync 4k | Mẫu WAL của PostgreSQL / etcd | p99 > 20 ms: không phù hợp cho DB ghi nhiều |
+| T6.1/T6.3 | IOPS ngẫu nhiên — quyết định có nên chuyển DB | — |
+| T6.4/T6.5 | Băng thông tuần tự — backup/restore, Jenkins workspace | — |
+
+Trong lúc chạy: theo dõi CPU/RAM storage node trên Grafana, `ceph status` không được có `slow ops`.
+
+## 6. Nhóm C — Khả năng chịu lỗi (mỗi bài cần xác nhận riêng)
+
+Chuẩn bị một tải ghi liên tục để chứng minh I/O không gián đoạn:
+
+```bash
+pvc io ceph-rbd-test 1Gi
+cat <<EOF | kubectl -n $NS apply -f -
+apiVersion: v1
+kind: Pod
+metadata: { name: io }
+spec:
+  containers:
+    - name: c
+      image: busybox:1.36
+      command: ["sh", "-c", "i=0; while true; do i=\$((i+1)); echo \"\$(date +%T) \$i\" >> /data/log; sync; sleep 1; done"]
+      volumeMounts: [{ name: d, mountPath: /data }]
+  volumes: [{ name: d, persistentVolumeClaim: { claimName: io } }]
+EOF
+# Kiểm tra liên tục sau mỗi bài: khoảng trống thời gian trong log = I/O bị treo
+kubectl -n $NS exec io -- tail -3 /data/log
+```
+
+Trước **mỗi** bài: `$TOOLS ceph status` = `HEALTH_OK`, PG 100% `active+clean`.
+
+| Bài | Hành động | Kỳ vọng | Đạt khi |
+|-----|-----------|---------|---------|
+| C1 MGR failover | `kubectl -n rook-ceph delete pod -l app=rook-ceph-mgr,mgr_role=active` | mgr-b thành active trong < 1 phút; dashboard `npd-ceph.co` và target Prometheus chuyển theo | `ceph mgr stat` đổi active; dashboard vào lại được |
+| C2 Mất 1 MON | `kubectl -n rook-ceph delete pod -l app=rook-ceph-mon,ceph_daemon_id=c` | Quorum 2/3 giữ nguyên, I/O không gián đoạn; pod mon-c tạo lại | `ceph quorum_status` về 3; log `io` liên tục |
+| C3 Mất 1 OSD (process) | `kubectl -n rook-ceph delete pod -l ceph-osd-id=2` | PG `degraded` vài giây, I/O tiếp tục (`min_size 2`), OSD lên lại, PG về `active+clean` | log `io` không khoảng trống > vài giây; `HEALTH_OK` lại |
+| C4 Restart CSI node plugin | `N=$(kubectl -n ceph-test get pod io -o jsonpath='{.spec.nodeName}')`; `kubectl -n rook-ceph delete pod --field-selector spec.nodeName=$N -l app=rook-ceph.rbd.csi.ceph.com-nodeplugin` (kiểm tra label bằng `--show-labels` trước) | Mount krbd không bị ảnh hưởng (kernel giữ thiết bị) | log `io` liên tục; pod `io` không restart |
+| C5 Mất 1 storage node | Trên `npd-storage03`: `sudo systemctl poweroff` (hoặc Shut Down Guest OS trên vSphere); chờ 5 phút; bật lại VM | MON 2/3, OSD 2/3, PG `undersized+degraded`, I/O tiếp tục; **không** rebalance (chỉ 3 host, failure domain host); khi node lên, recovery tự chạy | log `io` liên tục; sau khi bật lại về `HEALTH_OK`, ghi thời gian recovery |
+
+Ghi chú C5:
+
+- Trước C5: `$TOOLS ceph osd set noout` để Ceph không đánh dấu OSD `out` trong lúc bảo trì có kế hoạch; **sau khi node lên**: `$TOOLS ceph osd unset noout`.
+- Không chọn node đang giữ mgr active (xem `ceph mgr stat`) để tách biệt với C1.
+- Theo dõi: `watch -n5 "$TOOLS ceph status"`; `kubectl get nodes`; pod Ceph trên storage03 sẽ `Terminating`/`Pending` — **không** force delete.
+- Đây là mô phỏng mất **VM**, không phải mất host ESXi. Mất host ESXi = mất toàn bộ cluster; không kiểm thử và không có HA cho kịch bản đó.
+
+## 7. Dọn dẹp
+
+```bash
+kubectl delete ns ceph-test
+kubectl get pv | grep ceph-rbd                         # không còn
+kubectl get volumesnapshotcontent                      # không còn
+sleep 60; $TOOLS rbd ls ceph-rbd-pool                  # rỗng
+$TOOLS rbd trash ls ceph-rbd-pool                      # rỗng
+$TOOLS ceph osd dump | grep flags                      # không còn noout
+```
+
+PV nào còn sót của `ceph-rbd` (Retain) → dùng cách dọn ở A1 (patch `Delete`), không `rbd rm` tay.
+
+## 8. Bảng kết quả
+
+| Bài | Kết quả | Số liệu / ghi chú |
+|-----|---------|-------------------|
+| A1 Retain | | |
+| A2 Expand online | | |
+| A3 Move pod | | thời gian detach/attach: |
+| A4 RWO Multi-Attach | | |
+| A5 Snapshot Retain | | |
+| A6 Raw block | | |
+| T6.1 randwrite 4k qd32 | | IOPS / lat avg |
+| T6.2 randread 4k qd32 | | |
+| T6.3 randrw 70/30 | | |
+| T6.4 seqwrite 1M | | MB/s |
+| T6.5 seqread 1M | | |
+| T6.6 randwrite 4k qd1 | | lat avg / p99 |
+| T6.7 fdatasync 4k | | IOPS / sync p99 |
+| C1 MGR failover | | thời gian chuyển: |
+| C2 MON loss | | |
+| C3 OSD loss | | thời gian degraded: |
+| C4 CSI nodeplugin restart | | |
+| C5 Storage node loss | | thời gian recovery: |
+
+## 9. Tiêu chí chấp nhận Phase 7
+
+1. Nhóm A đạt 6/6.
+2. Nhóm B chạy xong, không lỗi I/O, không `slow ops`; số liệu ghi vào mục 8 và quyết định sơ bộ workload nào phù hợp chuyển sang Ceph.
+3. Nhóm C: mọi bài đã được phê duyệt chạy đều đạt — không mất dữ liệu, I/O của pod `io` không gián đoạn quá vài giây, cluster tự về `HEALTH_OK`.
+4. Sau dọn dẹp: không còn PV/RBD image/snapshot test, không còn cờ `noout`, Ceph `HEALTH_OK`.
+5. Không ứng dụng nào bị ảnh hưởng (Argo CD các app khác Synced/Healthy; không PVC NFS nào thay đổi).
+
+## 10. Rollback và rủi ro
+
+| Rủi ro | Mức | Giảm thiểu / rollback |
+|--------|-----|----------------------|
+| fio làm bão hoà mạng LAN/datastore dùng chung với ứng dụng | Trung bình | Mỗi bài 60 s, tổng ~8 phút; chạy ngoài giờ cao điểm; `kubectl delete job fio` để dừng ngay |
+| C5 làm 1 trong 3 replica vắng mặt; nếu thêm 1 node hỏng trong lúc đó → I/O dừng | Trung bình | Chỉ chạy khi 2 node còn lại khoẻ; thời gian ngắn; `noout`; bật lại VM ngay nếu có bất thường |
+| Pod Ceph kẹt `Terminating` khi node tắt | Thấp | Bình thường với node NotReady; tự giải quyết khi node lên; không force delete |
+| Sót PV Retain / snapshot sau kiểm thử | Thấp | Mục 7; dọn qua CSI |
+| Image `alpine`/`busybox` không kéo được | Thấp | Mirror qua Harbor |

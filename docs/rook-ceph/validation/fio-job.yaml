@@ -1,0 +1,56 @@
+# Phase 7 — fio benchmark on a dedicated test PVC (ceph-rbd-test, Delete). Never point fio at an application PVC.
+# kubectl -n ceph-test apply -f docs/rook-ceph/validation/fio-job.yaml
+# kubectl -n ceph-test logs -f job/fio
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fio
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ceph-rbd-test
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: fio
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: fio
+          # Needs egress to the Alpine package mirror; mirror the image to Harbor if pods have no Internet access.
+          image: docker.io/library/alpine:3.21
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              apk add --no-cache fio >/dev/null
+              fio --version
+              COMMON="--directory=/data --size=4G --runtime=60 --time_based --ioengine=libaio --direct=1 --group_reporting --numjobs=1"
+              run() { echo "=== $1"; shift; fio --name=t $COMMON "$@" | grep -E "IOPS=|lat \(|clat percentiles|99.00th|bw=|err="; }
+              run "T6.1 randwrite 4k qd32"           --rw=randwrite --bs=4k  --iodepth=32
+              run "T6.2 randread 4k qd32"            --rw=randread  --bs=4k  --iodepth=32
+              run "T6.3 randrw 70/30 4k qd16"        --rw=randrw --rwmixread=70 --bs=4k --iodepth=16
+              run "T6.4 seqwrite 1M qd16"            --rw=write     --bs=1M  --iodepth=16
+              run "T6.5 seqread 1M qd16"             --rw=read      --bs=1M  --iodepth=16
+              run "T6.6 randwrite 4k qd1 (latency)"  --rw=randwrite --bs=4k  --iodepth=1
+              echo "=== T6.7 fdatasync 4k (database/WAL pattern)"
+              fio --name=sync --directory=/data --size=256M --rw=write --bs=4k --ioengine=sync --fdatasync=1 \
+                --runtime=60 --time_based | grep -E "IOPS=|sync \(|99.00th|err="
+              rm -f /data/t.* /data/sync.*
+              echo "=== DONE"
+          resources:
+            requests: { cpu: 500m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: fio
