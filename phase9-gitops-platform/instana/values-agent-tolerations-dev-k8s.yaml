@@ -1,0 +1,13 @@
+# Overlay Instana host-agent — allow the agent DaemonSet onto dedicated Rook-Ceph storage nodes (npd-storage01..03).
+# Decision: docs/rook-ceph/04-node-scheduling.md section 7 (2026-12-19).
+# Apply (after approval), keeping existing release values:
+#   helm upgrade instana-agent instana/instana-agent --version 2.2.25 -n instana-agent \
+#     --reuse-values -f phase9-gitops-platform/instana/values-agent-tolerations-dev-k8s.yaml
+# Later runs of instana-apply-sensor-credentials.sh keep it (they use --reuse-values).
+agent:
+  pod:
+    tolerations:
+      - key: dedicated
+        operator: Equal
+        value: storage
+        effect: NoSchedule

@@ -1,0 +1,36 @@
+# AppProject storage — Rook-Ceph on dev-k8s (npd-k8s).
+# Kept separate from "platform" so storage Applications can only touch the rook-ceph namespace
+# and the cluster-scoped kinds Rook/ceph-csi need.
+# Apply (after approval): kubectl apply -f phase9-gitops-platform/environments/dev-k8s/storage-appproject.yaml -n argocd
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: storage
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: storage
+    app.kubernetes.io/part-of: cloud-native-platform
+    platform/environment: dev-k8s
+spec:
+  description: "Rook-Ceph persistent storage — dev-k8s"
+  sourceRepos:
+    - https://github.com/kevinram164/cloud-native-platform.git
+    - https://charts.rook.io/release
+    - https://ceph.github.io/ceph-csi-operator
+  destinations:
+    - namespace: rook-ceph
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"
+  orphanedResources:
+    warn: true

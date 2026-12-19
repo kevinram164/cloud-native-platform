@@ -1,0 +1,46 @@
+# Rook operator + CRDs + ceph-csi-operator — chart rook-release/rook-ceph v1.21.4, namespace rook-ceph.
+# Design: docs/rook-ceph/02-architecture-lld.md, docs/rook-ceph/04-node-scheduling.md
+# The operator runs on application workers (no tolerations); Ceph daemons are placed by rook-ceph-cluster values.
+
+image:
+  repository: docker.io/rook/ceph
+  tag: v1.21.4
+  pullPolicy: IfNotPresent
+
+crds:
+  # Never set to false after the first install: removing CRDs deletes every CephCluster/pool CR.
+  enabled: true
+
+resources:
+  limits:
+    memory: 512Mi
+  requests:
+    cpu: 200m
+    memory: 128Mi
+
+nodeSelector: {}
+tolerations: []
+
+logLevel: INFO
+priorityClassName: system-cluster-critical
+
+csi:
+  installCsiOperator: true
+
+ceph-csi-operator:
+  nameOverride: ceph-csi
+  fullnameOverride: ceph-csi
+  controllerManager:
+    manager:
+      image:
+        repository: quay.io/cephcsi/ceph-csi-operator
+        tag: v1.1.0
+      env:
+        csiServiceAccountPrefix: ""
+
+# Devices are declared explicitly per node in the CephCluster; no discovery DaemonSet.
+enableDiscoveryDaemon: false
+
+# RBAC for the operator to create ServiceMonitors (kube-prometheus-stack already installed).
+monitoring:
+  enabled: true

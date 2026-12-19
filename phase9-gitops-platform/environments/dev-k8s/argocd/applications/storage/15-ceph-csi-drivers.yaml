@@ -1,0 +1,33 @@
+# Ceph-CSI drivers (OperatorConfig + RBD Driver) — ns rook-ceph
+# Values: environments/dev-k8s/values/values-ceph-csi-drivers.yaml
+# Requires storage-rook-ceph-operator (csi.ceph.io CRDs). Manual sync only.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: storage-ceph-csi-drivers
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: phase9-gitops
+    app.kubernetes.io/component: storage
+    platform/environment: dev-k8s
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  project: storage
+  sources:
+    - repoURL: https://ceph.github.io/ceph-csi-operator
+      chart: ceph-csi-drivers
+      targetRevision: 1.1.1
+      helm:
+        releaseName: ceph-csi-drivers
+        valueFiles:
+          - $values/phase9-gitops-platform/environments/dev-k8s/values/values-ceph-csi-drivers.yaml
+    - repoURL: https://github.com/kevinram164/cloud-native-platform.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: rook-ceph
+  syncPolicy:
+    syncOptions:
+      - ServerSideApply=true

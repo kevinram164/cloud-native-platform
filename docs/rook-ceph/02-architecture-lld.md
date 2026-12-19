@@ -14,9 +14,11 @@ Mọi YAML trong tài liệu này là **minh hoạ thiết kế**. Manifest th�
 
 | Hostname | vCPU | RAM | Reservation | OS disk | Data disk | Datastore | IP |
 |----------|-----:|----:|-------------|--------:|----------:|-----------|----|
-| npd-storage01 | 4 | 8 GB | 100% RAM | 40 GB | 150 GB | datastore1 | `<IP-STORAGE-01>` |
-| npd-storage02 | 4 | 8 GB | 100% RAM | 40 GB | 150 GB | datastore3 | `<IP-STORAGE-02>` |
-| npd-storage03 | 4 | 8 GB | 100% RAM | 40 GB | 150 GB | datastore4 | `<IP-STORAGE-03>` |
+| npd-storage01 | 4 | 16 GB | 100% RAM | 40 GB | 150 GB | datastore3 | 10.100.1.131 |
+| npd-storage02 | 4 | 16 GB | 100% RAM | 40 GB | 150 GB | khác 01/03 (chưa xác nhận tên) | 10.100.1.132 |
+| npd-storage03 | 4 | 16 GB | 100% RAM | 40 GB | 150 GB | khác 01/02 (chưa xác nhận tên) | 10.100.1.133 |
+
+RAM thực tế là 16 GB (phát hiện ở Phase 3, thay giả định 8 GB). Mỗi VM nằm trên một datastore khác nhau (người vận hành xác nhận); không dùng datastore2.
 
 Tên node đã chốt: `npd-storage01..03` (theo convention `npd-*` hiện có).
 
@@ -28,7 +30,8 @@ Tên node đã chốt: `npd-storage01..03` (theo convention `npd-*` hiện có).
 | Data disk mode | Independent – Persistent | Snapshot VMware **không** được chụp đĩa OSD (snapshot VM làm OSD bị đóng băng/phình delta file, và không nhất quán ở mức cluster) |
 | Controller | VMware Paravirtual (PVSCSI); data disk nên ở controller riêng (SCSI 1) | Hàng đợi sâu hơn, tách I/O OS và OSD |
 | `disk.EnableUUID = TRUE` | Bật | Để Linux thấy serial ổn định → có `/dev/disk/by-id/scsi-...`/`wwn-...` |
-| Memory reservation | 100% (8 GB) | Không ballooning/swap ở hypervisor, không tạo file `.vswp` 8 GB trên datastore |
+| Memory reservation | 100% (16 GB, "Reserve all guest memory") | Không ballooning/swap ở hypervisor, không tạo file `.vswp` trên datastore |
+| Memory Hot Plug | **Tắt** | Hot-add làm sai lệch allocatable/`osd_memory_target` và tắt vNUMA; một VM đang bật → tắt trước Phase 5 |
 | CPU | 4 vCPU, 1 socket; không đặt CPU limit | CPU limit gây độ trễ heartbeat OSD |
 | VMware Tools | `open-vm-tools` | Theo yêu cầu |
 | NIC | VMXNET3, cùng port group với node K8s hiện có | Cùng L2 `10.100.1.0/24` |
@@ -63,7 +66,7 @@ Bất kỳ tiêu chí nào sai → **dừng**, không wipe tự động, báo ng
 | Gói | `lvm2`, `udev` (chạy), `systemd-timesyncd` (giống node hiện có; chỉ chuyển sang chrony nếu Ceph báo clock skew), `open-vm-tools`, `nfs-common` (để `csi-nfs-node` hoạt động) | Rook prerequisites |
 | sysctl | `net.ipv4.ip_forward=1`, `net.bridge.bridge-nf-call-iptables=1`, `fs.aio-max-nr=1048576`, `vm.swappiness=1`, `kernel.pid_max=4194304` | K8s + khuyến nghị Ceph |
 | Giới hạn file | containerd unit không đặt `LimitNOFILE` quá thấp (kiểm tra `systemctl show containerd -p LimitNOFILE`) | Rook prerequisites |
-| kubelet reservation (chỉ storage node) | `systemReserved: memory=256Mi,cpu=200m`, `kubeReserved: memory=256Mi,cpu=200m`, `evictionHard: memory.available=200Mi,...` | Node hiện có không có reservation; storage node 8 GB cần bảo vệ OS |
+| kubelet reservation (chỉ storage node) | `systemReserved: memory=256Mi,cpu=200m`, `kubeReserved: memory=256Mi,cpu=200m`, `evictionHard: memory.available=200Mi,...` | Node hiện có không có reservation; storage node cần bảo vệ OS khỏi OSD/MON |
 | Join | `kubeadm token create --print-join-command` tạo tại chỗ trên `npd-master`, truyền qua biến `no_log`, token TTL ngắn; không ghi file/log | Yêu cầu bảo mật |
 
 ## 3. Label, taint và lập lịch
@@ -88,10 +91,11 @@ Lưu ý: key `workload` đang được dùng làm **taint** trên `npd-worker05`
 | MON, MGR, OSD, MDS, crash collector, ceph-exporter, OSD prepare job | **Bắt buộc** | `nodeAffinity` required `storage=ceph` + toleration `dedicated=storage:NoSchedule` (`placement.all` của CephCluster) |
 | Rook operator, ceph-csi-operator | Không | Không toleration → tự rơi vào worker ứng dụng |
 | CSI controller (provisioner RBD/CephFS) | Không | 2 replica, anti-affinity giữa replica, trên worker ứng dụng |
-| CSI node plugin (RBD/CephFS) | **Không** | Toleration `operator: Exists` để chạy trên mọi node có thể có pod mount Ceph volume (kể cả `npd-worker05` có taint `workload=ai`), kèm nodeAffinity `storage NotIn [ceph]` — storage node không chạy pod ứng dụng nên không cần plugin, tiết kiệm ~0.2–0.4 GiB RAM mỗi node |
+| CSI node plugin (RBD/CephFS) | **Không** | Toleration **cụ thể** `workload=ai:NoSchedule` (chỉ thêm worker05; không dùng `Exists` để tránh lên master/route), kèm nodeAffinity `storage NotIn [ceph]`. Phải khai báo ở `drivers.rbd.nodePlugin` của chart `ceph-csi-drivers` — xem `04-node-scheduling.md` mục 5.2 |
 | Toolbox, snapshot-controller | Không | Worker ứng dụng |
-| Cilium, cilium-envoy, kube-proxy, csi-nfs-node, node-exporter, fluent-bit | Có | Đã tolerate mọi taint (xác minh ở Phase 0; kiểm tra lại toleration thực tế ở Phase 4) |
-| Instana agent | Không (hiện tại) | Không có toleration — chờ quyết định |
+| Cilium, cilium-envoy, kube-proxy, csi-nfs-node, node-exporter, fluent-bit | Có | Toleration `operator: Exists` — đã xác minh ở Phase 4 |
+| MDS (khi bật CephFS) | **Bắt buộc** | `placement.all` của CephCluster **không** áp cho MDS → khai báo trong `CephFilesystem.spec.metadataServer.placement` |
+| Instana agent | **Có** (đã chốt 2026-12-19) | Thêm toleration `dedicated=storage:NoSchedule` qua Helm overlay — `04-node-scheduling.md` mục 7 |
 | Ứng dụng | **Không** | Taint |
 
 ### 3.3 Anti-affinity và phân bố
@@ -143,7 +147,7 @@ network:
 | 6789 | TCP | MON msgr1 | **Đóng** (requireMsgr2) |
 | 22, 10250, 4240, 8472/UDP, 4244, 9100, 9962–9965 | | SSH, kubelet, Cilium health/VXLAN/Hubble, node-exporter, Cilium metrics | Giữ như node hiện có |
 
-Firewall host là thay đổi rủi ro (dễ chặn nhầm Cilium/kubelet). Kế hoạch: Phase 4 chỉ **audit** (ghi log, không chặn) bằng Hubble/nftables counter; bật chặn khi đã xác nhận danh sách nguồn thực tế. Nguồn pod dùng dải Cilium thực tế (`10.0.0.0/8` theo `cluster-pool-ipv4-cidr`).
+Firewall host là thay đổi rủi ro (dễ chặn nhầm Cilium/kubelet). Kế hoạch: Phase 5 chỉ **audit** read-only (`infrastructure/ansible/storage-nodes/playbooks/audit-firewall.yml`: trạng thái ufw/nftables/iptables, port Ceph trống trước khi tạo cluster, MON 3300 reachable từ worker sau khi tạo); bật chặn là thay đổi riêng, sau khi Ceph ổn định và đã xác nhận danh sách nguồn thực tế. Các port chỉ lộ trong LAN 10.100.1.0/24, không ra Internet. Nguồn pod dùng dải Cilium thực tế (`10.0.0.0/8` theo `cluster-pool-ipv4-cidr`).
 
 ## 5. CephCluster (minh hoạ)
 
@@ -197,7 +201,7 @@ spec:
       osd_pool_default_size: "3"
       osd_pool_default_min_size: "2"
     mon:
-      mon_memory_target: "1073741824"      # 1 GiB, khớp limit MON 1.5 GiB
+      mon_memory_target: "1073741824"      # 1 GiB, dưới limit MON 2 GiB
     osd:
       osd_mclock_profile: high_client_ops  # ưu tiên I/O ứng dụng khi recovery
   placement:
@@ -275,10 +279,11 @@ spec:
 
 ### 7.1 CSI
 
-- Rook v1.21 cài **ceph-csi-operator** (subchart); driver RBD/CephFS được tạo qua CR của operator. Key cấu hình chính xác (số replica controller, toleration node plugin, `kubeletDir`) sẽ đối chiếu `helm show values` của chart v1.21.4 ở Phase 5.
+- Rook v1.21 cài **ceph-csi-operator** (subchart 1.1.0 trong chart `rook-ceph`), nhưng **không** tự tạo driver. Driver được khai báo qua CR `OperatorConfig` + `Driver` bằng chart riêng `ceph-csi-operator/ceph-csi-drivers` (1.1.1, values khuyến nghị của Rook v1.21.4). Replica controller, toleration node plugin, `kubeletDirPath`, `snapshotPolicy` đều nằm trong chart này (đã xác minh ở Phase 4, `04-node-scheduling.md` mục 5).
+- Chỉ bật driver RBD (`drivers.cephfs.enabled: false` cho tới khi bật CephFS); `snapshotPolicy: volumeSnapshot` để có sidecar snapshotter.
 - Mounter: kernel `krbd` cho RBD, kernel client cho CephFS (kernel 6.8). Không dùng `rbd-nbd`/`ceph-fuse` (restart CSI pod làm rớt mount).
 - `kubeletDir: /var/lib/kubelet` (khớp csi-driver-nfs hiện có).
-- Snapshot sidecar chỉ hoạt động khi đã có CRD `snapshot.storage.k8s.io` + snapshot-controller (cài trước Rook).
+- Snapshot sidecar chỉ hoạt động khi đã có CRD `snapshot.storage.k8s.io` + snapshot-controller. Phase 4 xác nhận cụm **chưa có** cả hai → cài ở Phase 6 trước VolumeSnapshotClass.
 
 ### 7.2 StorageClass (thiết kế cho Phase 6)
 
@@ -298,7 +303,7 @@ VolumeSnapshotClass: `ceph-rbd-snapclass`, `ceph-filesystem-snapclass`, `deletio
 
 - Namespace `rook-ceph`: label `pod-security.kubernetes.io/enforce=privileged` (cùng audit/warn).
 - AppProject mới `storage`:
-  - `sourceRepos`: repo Git `cloud-native-platform`, `https://charts.rook.io/release`, nguồn external-snapshotter (chốt ở Phase 5).
+  - `sourceRepos`: repo Git `cloud-native-platform`, `https://charts.rook.io/release`, `https://ceph.github.io/ceph-csi-operator`, nguồn external-snapshotter (chốt ở Phase 5).
   - `destinations`: `rook-ceph`, `kube-system` (chỉ snapshot-controller nếu đặt ở đó).
   - `clusterResourceWhitelist`: Namespace, CustomResourceDefinition, ClusterRole/Binding, StorageClass, CSIDriver, VolumeSnapshotClass, PriorityClass (nếu cần), ValidatingWebhookConfiguration (snapshot webhook nếu dùng).
 - Không có secret nào trong Git: keyring, secret CSI do Rook sinh trong cụm.
@@ -325,10 +330,11 @@ Dashboard Grafana: bộ dashboard chính thức của Ceph (ceph-mixin: cluster,
 ```text
 environments/dev-k8s/
 ├── storage-appproject.yaml                       # AppProject "storage"
-├── argocd/applications/storage-app-of-apps.yaml  # KHÔNG automated ban đầu
+├── argocd/applications/storage-app-of-apps.yaml  # Phase 9; Phase 5 apply từng Application riêng lẻ
 └── argocd/applications/storage/
     ├── 00-snapshot-controller.yaml   wave -10   CRD + controller
     ├── 10-rook-ceph-operator.yaml    wave -5    chart rook-ceph (CRD + operator + ceph-csi-operator)
+    ├── 15-ceph-csi-drivers.yaml      wave -3    chart ceph-csi-drivers (OperatorConfig + Driver RBD)
     ├── 20-rook-ceph-cluster.yaml     wave 0     CephCluster (chart rook-ceph-cluster hoặc manifest)
     ├── 30-rook-ceph-pools.yaml       wave 5     CephBlockPool, CephFilesystem
     ├── 40-rook-ceph-storageclasses.yaml wave 10 StorageClass + VolumeSnapshotClass

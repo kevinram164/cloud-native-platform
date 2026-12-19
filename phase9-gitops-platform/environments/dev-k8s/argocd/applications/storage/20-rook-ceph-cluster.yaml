@@ -1,0 +1,34 @@
+# CephCluster + toolbox + ServiceMonitors — ns rook-ceph
+# Values: environments/dev-k8s/values/values-rook-ceph-cluster.yaml
+# Creates OSDs on the three explicitly listed by-id disks. Manual sync only, after the
+# operator and CSI drivers are Healthy. No resources-finalizer, prune disabled.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: storage-rook-ceph-cluster
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: phase9-gitops
+    app.kubernetes.io/component: storage
+    platform/environment: dev-k8s
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: storage
+  sources:
+    - repoURL: https://charts.rook.io/release
+      chart: rook-ceph-cluster
+      targetRevision: v1.21.4
+      helm:
+        releaseName: rook-ceph-cluster
+        valueFiles:
+          - $values/phase9-gitops-platform/environments/dev-k8s/values/values-rook-ceph-cluster.yaml
+    - repoURL: https://github.com/kevinram164/cloud-native-platform.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: rook-ceph
+  syncPolicy:
+    syncOptions:
+      - ServerSideApply=true

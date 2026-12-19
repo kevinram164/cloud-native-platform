@@ -1,30 +1,32 @@
-# Phase 1 — Resource Sizing và Capacity Planning
+# Resource Sizing và Capacity Planning
 
 | Mục | Giá trị |
 |-----|---------|
-| Trạng thái | Bản thiết kế, chờ phê duyệt |
-| Ràng buộc đã chốt | 3 storage VM × 4 vCPU × **8 GB RAM**, data disk 3 × 150 GB, Ceph v20.2.4 |
-| Lưu ý | CephFS đã hoãn → giai đoạn đầu **không có MDS**; số liệu MDS bên dưới là phần dự phòng khi bật CephFS sau này (dư thêm ~0.5–1 GiB trên 2 node) |
+| Trạng thái | Cập nhật ở Phase 4 (2026-12-19) theo phần cứng **thực tế**: 3 storage VM × 4 vCPU × **16 GB RAM** (Reserve all guest memory). Bản trước tính cho 8 GB đã thay thế |
+| Ràng buộc | Data disk 3 × 150 GB, Ceph v20.2.4, Rook v1.21.4, host network |
+| Lưu ý | CephFS đã hoãn → giai đoạn đầu **không có MDS**; số liệu MDS là dự phòng khi bật CephFS |
 
-## 1. WHY — vì sao phải tính kỹ với 8 GB
+## 1. WHY — nguyên tắc đặt request/limit
 
-Ceph daemon dùng RAM làm cache (BlueStore cache của OSD, RocksDB của MON). Khi một node gặp sự cố, các node còn lại phải **recovery/backfill**, lúc đó bộ nhớ OSD và MON tăng đúng lúc cluster yếu nhất. Nếu limit quá thấp, kernel OOM-kill OSD → thêm PG degraded → recovery kéo dài hơn → vòng xoáy. Vì người vận hành đã chọn giữ 8 GB, tài liệu này đặt request/limit sao cho:
+Ceph daemon dùng RAM làm cache (BlueStore cache của OSD, RocksDB của MON). Khi một node gặp sự cố, các node còn lại phải **recovery/backfill**, lúc đó bộ nhớ OSD và MON tăng đúng lúc cluster yếu nhất. Limit quá thấp → OOM-kill OSD → thêm PG degraded → recovery kéo dài → vòng xoáy. Vì vậy:
 
-1. Tổng **request** luôn lọt vào allocatable của node (scheduler đảm bảo).
-2. Ceph tự giới hạn cache **dưới** limit (osd/mon memory target), để có khoảng đệm trước khi chạm limit.
-3. Có tiêu chí đo được để **bắt buộc** nâng RAM.
+1. Tổng **request** lọt vào allocatable của node (scheduler đảm bảo).
+2. Ceph tự giới hạn cache **dưới** limit (`osd_memory_target`), để có khoảng đệm trước khi chạm limit.
+3. Với 16 GB, tổng **limit** của mọi pod trên node vẫn nhỏ hơn allocatable → không overcommit RAM ở giai đoạn RBD-only.
 
-Cách Ceph tính `osd_memory_target` khi chạy trong Rook (theo mã nguồn Ceph `src/common/config.cc`): Rook truyền `POD_MEMORY_REQUEST` và `POD_MEMORY_LIMIT` vào pod OSD; Ceph đặt `osd_memory_target = min(request, limit × osd_memory_target_cgroup_limit_ratio)`, với ratio mặc định 0.8. Giá trị thực sẽ được kiểm tra ở Phase 5 bằng `ceph config show osd.0 osd_memory_target`.
+Cách Ceph tính `osd_memory_target` trong Rook (mã nguồn Ceph `src/common/config.cc`): Rook truyền `POD_MEMORY_REQUEST`/`POD_MEMORY_LIMIT` vào pod OSD; Ceph đặt `osd_memory_target = min(request, limit × osd_memory_target_cgroup_limit_ratio)`, ratio mặc định 0.8. Giá trị thực kiểm tra ở Phase 5 bằng `ceph config show osd.0 osd_memory_target`.
 
-## 2. Bộ nhớ khả dụng trên một storage node 8 GB
+## 2. Tài nguyên khả dụng trên một storage node (đo thực tế)
 
 | Thành phần | Giá trị |
 |-----------|--------:|
-| RAM VM | 8 GB trong vSphere (= 8 GiB); `MemTotal` thực tế ~7.66 GiB (đo trên `npd-master`, cũng là VM 8 GB) |
-| `systemReserved` | 256 MiB |
-| `kubeReserved` | 256 MiB |
+| RAM VM | 16 GB, **Reserve all guest memory (All locked)**, Limit Unlimited |
+| `MemTotal` suy ra | ~15.6 GiB |
+| `systemReserved` + `kubeReserved` | 256 MiB + 256 MiB (CPU 200m + 200m) |
 | `evictionHard memory.available` | 200 MiB |
-| **Allocatable cho pod** | **~6.9 GiB** |
+| **Allocatable** (`kubectl get node`) | **3600m CPU / 15647400Ki ≈ 14.9 GiB** |
+| Đã request bởi 6 DaemonSet hệ thống | **180m CPU / 198 MiB** (limit 1 CPU / 1524 MiB) |
+| Sử dụng thực của DaemonSet | ~0.4 GiB (cilium ≤ 229 MiB, envoy ≤ 30, kube-proxy ≤ 48, csi-nfs-node ≤ 40, node-exporter ≤ 25, fluent-bit ≤ 17) |
 
 ## 3. Request/limit theo thành phần
 
@@ -32,55 +34,57 @@ Không đặt **CPU limit** cho daemon Ceph (CFS throttling gây trễ heartbeat
 
 | Thành phần | Số lượng / node | CPU request | Mem request | Mem limit | Ghi chú |
 |-----------|-----------------|------------:|------------:|----------:|---------|
-| OSD | 1 trên mỗi node | 500m | **2 GiB** | **3 GiB** | `osd_memory_target` = min(2 GiB, 0.8 × 3 GiB) = **2 GiB**; đệm 1 GiB trước OOM. 2 GiB là mức tối thiểu Rook khuyến nghị |
-| MON | 1 trên mỗi node | 250m | 1 GiB | 1.5 GiB | `mon_memory_target` = 1 GiB (cephConfig); Rook tối thiểu 1024 MB |
-| MGR | 2 trên 2 node | 250m | 512 MiB | 1 GiB | Chỉ module pg_autoscaler, dashboard, prometheus |
-| mgr-sidecar | theo MGR | 20m | 40 MiB | 100 MiB | Theo khuyến nghị Rook |
-| MDS (nếu CephFS) | 2 trên 2 node (1 active, 1 standby nguội) | 250m | 512 MiB | 1 GiB | Rook tự suy ra `mds_cache_memory_limit` từ resource — xác minh giá trị thực ở Phase 5 |
-| crash collector | 1 | 20m | 60 MiB | 60 MiB | Theo khuyến nghị Rook |
-| ceph-exporter | 1 | 20m | 50 MiB | 128 MiB | Theo khuyến nghị Rook |
+| OSD | 1 | 1000m | **4 GiB** | **6 GiB** | `osd_memory_target` = min(4, 0.8 × 6 = 4.8) = **4 GiB** (= mặc định Ceph); đệm 2 GiB trước OOM cho recovery |
+| MON | 1 | 500m | 1 GiB | 2 GiB | Mặc định chart Rook; Rook tối thiểu 1024 MB |
+| MGR | 2 trên 2 node | 250m | 512 MiB | 1.5 GiB | Dashboard + prometheus module có thể tăng khi nhiều PG/pool; nâng limit từ 1 GiB mặc định |
+| mgr-sidecar | theo MGR | 20m | 40 MiB | 100 MiB | |
+| log-collector | 0 | — | — | — | **Tắt** (`logCollector.enabled: false`, LLD mục 5): daemon log ra stdout → fluent-bit |
+| crash collector | 1 | 20m | 60 MiB | 60 MiB | |
+| ceph-exporter | 1 | 20m | 50 MiB | 128 MiB | |
 | OSD prepare job | 1 lần khi tạo OSD | 100m | 50 MiB | **không limit** | Rook khuyến nghị không limit (burst 1–2 GiB một lần) |
-| DaemonSet hệ thống hiện có | 6 pod | — | ~0.4 GiB thực đo | — | Đo bằng `kubectl top`: cilium-agent ≤ 229 MiB, envoy ≤ 30, kube-proxy ≤ 48, csi-nfs-node ≤ 40, node-exporter ≤ 25, fluent-bit ≤ 17 |
-| CSI node plugin Ceph | 0 | — | — | — | Không chạy trên storage node (LLD mục 3.2) |
+| MDS (khi bật CephFS) | 2 trên 2 node (1 active, 1 standby) | 250m | 1 GiB | 2 GiB | Rook suy ra `mds_cache_memory_limit` từ resource — xác minh khi bật |
+| CSI node plugin Ceph | 0 | — | — | — | Không chạy trên storage node (`04-node-scheduling.md`) |
+| Instana agent | 1 | 500m | 768 MiB | 768 MiB (CPU limit 1500m) | Đã quyết định cho chạy trên storage node (2026-12-19); thực đo ~550 MiB trên worker |
 
 ## 4. Ngân sách RAM theo node
 
-Node "nặng nhất" là node chạy đủ OSD + MON + MGR + MDS (với 3 node, 2 MGR và 2 MDS, ít nhất một node có cả hai).
+Node "nặng nhất" = OSD + MON + MGR (2 trong 3 node có MGR).
 
-| Kịch bản | Node nặng nhất | Node nhẹ nhất (OSD + MON) |
-|----------|---------------:|--------------------------:|
-| Tổng **request** (scheduler) | 2 + 1 + 0.5 + 0.04 + 0.5 + 0.06 + 0.05 ≈ **4.15 GiB** (60% allocatable) | ≈ 3.1 GiB |
-| Sử dụng **bình thường** ước tính (OSD ~2.1, MON ~0.5, MGR ~0.5, MDS ~0.2, phụ trợ ~0.1, DaemonSet 0.4, OS/kubelet/containerd ~0.8) | **~4.6 GiB / 7.6 GiB (≈ 61%)** | ~3.9 GiB |
-| **Recovery** ước tính (OSD ~2.6, MON ~1.0, MGR ~0.7, MDS ~0.5, còn lại như trên) | **~6.1 GiB (≈ 80%)** | ~4.9 GiB |
-| Tổng **limit** (trần lý thuyết) | 3 + 1.5 + 1 + 0.1 + 1 + 0.06 + 0.13 ≈ 6.8 GiB + DaemonSet + OS ≈ 8 GiB | |
+| Kịch bản | Node có MGR | Node không MGR |
+|----------|------------:|---------------:|
+| Tổng **request** Ceph (4 + 1 + 0.5 + 0.04 + 0.06 + 0.05) | **≈ 5.65 GiB** | ≈ 5.1 GiB |
+| + DaemonSet hệ thống 0.19 + Instana 0.75 | **≈ 6.6 GiB / 14.9 GiB (44%)** | ≈ 6.05 GiB |
+| Tổng **limit** Ceph (6 + 2 + 1.5 + 0.1 + 0.06 + 0.125) + DaemonSet 1.5 + Instana 0.75 | **≈ 12.0 GiB < 14.9 GiB** → không overcommit | ≈ 10.4 GiB |
+| Sử dụng **bình thường** ước tính (OSD ~4.2, MON ~0.6, MGR ~0.6, phụ trợ ~0.1, DaemonSet 0.4, Instana 0.55, OS/kubelet/containerd ~0.8) | **~7.3 GiB / 15.6 GiB (≈ 47%)** | ~6.7 GiB |
+| **Recovery** ước tính (OSD ~5.0, MON ~1.5, MGR ~0.9, phụ trợ ~0.2, DaemonSet 0.4, Instana 0.6, OS ~0.8) | **~9.4 GiB (≈ 60%)** | ~8.5 GiB |
+| Khi bật CephFS (+MDS 1 GiB request / 2 GiB limit) | request ≈ 7.6 GiB; limit ≈ 14.0 GiB (vẫn < allocatable) | |
 
-Đánh giá: **chạy được** ở trạng thái bình thường và recovery một node, nhưng không còn đệm nếu nhiều daemon cùng chạm limit. Nếu hoãn CephFS (không MDS), node nặng nhất giảm ~0.5–1 GiB.
+Đánh giá: **đủ** cho RBD-only cả lúc bình thường lẫn recovery 1 node, còn đệm ~5.5 GiB. Không còn "tiêu chí bắt buộc nâng RAM" như bản 8 GB; thay bằng ngưỡng theo dõi:
 
-### Tiêu chí bắt buộc nâng lên 12–16 GB
-
-Nâng RAM (và tăng request/limit tương ứng) khi **bất kỳ** điều kiện nào xảy ra:
-
-1. Bất kỳ daemon Ceph nào bị `OOMKilled`.
-2. `node_memory_MemAvailable_bytes` của storage node < 15% trong 15 phút.
-3. Kubelet evict pod trên storage node do memory pressure.
-4. Trước khi onboard Wazuh Indexer, OpenSearch, vector DB hoặc thêm OSD thứ 2 trên mỗi node.
-5. Trước khi bật RGW.
-
-Nâng RAM VM trên ESXi cần tắt VM (trừ khi bật memory hot-add) → làm từng node một theo quy trình bảo trì (LLD mục 11).
+| Tín hiệu | Hành động |
+|----------|-----------|
+| Bất kỳ daemon Ceph `OOMKilled` | Sự cố: điều tra, tăng limit OSD/MON, xem lại `osd_memory_target` |
+| `node_memory_MemAvailable_bytes` storage node < 20% trong 15 phút | Cảnh báo: xem lại sizing trước khi onboard thêm |
+| Kubelet evict pod trên storage node | Sự cố |
+| Trước khi thêm OSD thứ 2/node, bật RGW, hoặc bật CephFS kèm onboard Wazuh/OpenSearch | Tính lại bảng này |
 
 ## 5. CPU
 
 | Hạng mục | Giá trị |
 |----------|--------:|
-| Request trên node nặng nhất | 500 + 250 + 250 + 20 + 250 + 20 + 20 ≈ **1.31 vCPU** / 4 vCPU (trừ reserved 0.4) |
+| Request Ceph trên node có MGR (1000 + 500 + 250 + 20 + 20 + 20) | **≈ 1.81 vCPU** |
+| + DaemonSet 180m + Instana 500m | **≈ 2.49 / 3.6 vCPU allocatable (69%)** |
+| Còn trống cho OSD prepare job (100m) / cleanup job khi thay đĩa | ~1.1 vCPU |
 | Tải bình thường dự kiến | 0.3–0.8 vCPU |
-| Recovery/benchmark | OSD có thể dùng 1.5–2 vCPU |
+| Recovery/benchmark | OSD có thể dùng 1.5–2 vCPU (không bị giới hạn vì không đặt CPU limit) |
 
-Rủi ro chính nằm ở **host**: thêm 12 vCPU vào host 36 thread đang dùng 52% CPU, riêng VM K8s đã có 36 vCPU. Cần đo `%RDY` trong `esxtop` (ngưỡng tham khảo: > 5% mỗi vCPU là đáng lo) trước và sau khi thêm VM. Không đặt CPU limit/shares thấp cho storage VM.
+Không dùng mặc định chart cho CPU: mặc định (OSD 1000m, MON 1000m, MGR 500m, mgr-sidecar 100m, crash 100m, …) cộng Instana 500m đưa node có MGR lên ~3.4/3.6 vCPU request, gần chạm trần và chặn OSD prepare job (mặc định 500m) khi thay đĩa.
+
+Rủi ro chính nằm ở **host**: 12 vCPU storage thêm vào host 36 thread. Đo `%RDY` trong `esxtop` (> 5% mỗi vCPU là đáng lo) trước/sau Phase 5 và trong fio test Phase 7. Không đặt CPU limit/shares thấp cho storage VM.
 
 ## 6. Đĩa
 
-### 6.1 OS disk 40 GB
+### 6.1 OS disk 40 GB (root xfs 35.9G, swap đã tắt)
 
 | Thành phần | Ước tính |
 |-----------|---------:|
@@ -88,14 +92,14 @@ Rủi ro chính nằm ở **host**: thêm 12 vCPU vào host 36 thread đang dùn
 | Image container (ceph v20.2.4 ~1.5 GB, cilium, kube-proxy, csi-nfs, node-exporter, fluent-bit, pause) | ~3–4 GB |
 | `/var/lib/rook` (MON RocksDB, crash, log) | 0.5–2 GB bình thường; có thể **vài chục GB** nếu cluster unhealthy kéo dài |
 | `/var/log`, journal | ~1–2 GB (đặt `SystemMaxUse=1G`) |
-| Còn trống | ~28 GB |
+| Còn trống | ~24 GB |
 
-Ceph cảnh báo khi đĩa chứa MON còn < 30% (`mon_data_avail_warn`) và dừng MON khi < 5%. Kubelet evict image khi `imagefs.available < 15%`. 40 GB đủ cho vận hành bình thường; cần alert dung lượng `/var/lib/rook`.
+Ceph cảnh báo khi đĩa chứa MON còn < 30% (`mon_data_avail_warn`) và dừng MON khi < 5%. Kubelet evict image khi `imagefs.available < 15%`. Cần alert dung lượng `/var/lib/rook` (Phase 8).
 
 ### 6.2 Data disk 150 GB
 
 - Toàn bộ VMDK làm một OSD BlueStore (DB/WAL cùng đĩa — không có thiết bị nhanh riêng).
-- BlueStore giữ một phần cho metadata; dung lượng khả dụng thực tế mỗi OSD ~ 147–149 GB.
+- Dung lượng khả dụng thực tế mỗi OSD ~147–149 GB.
 
 ## 7. Capacity planning
 
@@ -129,33 +133,33 @@ Không onboard ở giai đoạn này: MinIO (200 GiB), Elasticsearch (50 GiB), K
 
 ### 7.2 Quản trị thin provisioning
 
-- `ResourceQuota` cho mỗi namespace onboard: `ceph-rbd.storageclass.storage.k8s.io/requests.storage` và `ceph-filesystem.storageclass.storage.k8s.io/requests.storage`.
+- `ResourceQuota` cho mỗi namespace onboard: `ceph-rbd.storageclass.storage.k8s.io/requests.storage` (và `ceph-filesystem…` khi bật CephFS).
 - Tổng request các quota ≤ 150% dung lượng khả dụng (~225 GiB) và theo dõi dung lượng **thật** bằng alert.
 
 ## 8. Tác động lên host ESXi
 
-| Tài nguyên | Trước | Thêm | Sau |
-|-----------|------:|-----:|----:|
-| RAM đã dùng | 124.02 GB | +24 GB (reservation) | 148.02 GB / 255.9 GB (58%) |
+| Tài nguyên | Trước dự án | Thêm | Sau |
+|-----------|------------:|-----:|----:|
+| RAM đã dùng | 124.02 GB | **+48 GB** (3 × 16 GB, reservation 100%) | ~172 GB / 255.9 GB (**≈ 67%**) |
 | CPU | 19.58 GHz (52%) | +tải Ceph (ước 1–3 GHz bình thường) | ~55–60%; recovery cao hơn |
-| datastore1 trống | 339.35 GB | −190 GB | 149.35 GB (24.2%) |
-| datastore3 trống | 476.33 GB | −190 GB | 286.33 GB (38.4%) |
-| datastore4 trống | 397.96 GB | −190 GB | 207.96 GB (21.8%) |
-| datastore2 | không dùng | — | — |
+| Datastore | 3 VM trên 3 datastore khác nhau (đã xác nhận); `npd-storage01` trên datastore3 | −190 GB mỗi datastore (40 OS + 150 data, thick; không có `.vswp` nhờ reservation 100%) | Cần ánh xạ VM → datastore thực tế để cập nhật % trống |
 
-Giả định: data disk thick provisioned, memory reservation 100% (không có `.vswp`). Cần đối chiếu **provisioned capacity** của mỗi datastore (thin disk của VM khác có thể phình).
+Host còn ~84 GB RAM trống sau khi thêm 3 VM. Memory reservation 100% nghĩa là HA admission/VM mới phải tính phần RAM này là đã khoá.
+
+Một VM đang bật **Memory Hot Plug**: khuyến nghị tắt trước Phase 5 (cần power off VM — làm khi node chưa có daemon Ceph: `kubectl drain` → shutdown → bỏ tick → power on → `uncordon`). Lý do: hot-add RAM không cập nhật allocatable/`osd_memory_target` một cách có kiểm soát, và vNUMA bị tắt khi bật hot plug.
 
 ## 9. Đường mở rộng
 
 | Cách | Dung lượng thêm (khả dụng) | Điều kiện |
 |------|---------------------------:|-----------|
-| Thêm 1 VMDK 150 GB mỗi storage node (OSD thứ 2) | +150 GB | Datastore đủ chỗ ≥ 20% trống; RAM phải nâng (OSD thứ 2 cần thêm ≥ 3 GiB limit) |
-| Thêm storage node thứ 4 (1 × 150 GB) | +50 GB, và cluster có chỗ tái tạo bản sao thứ 3 khi mất 1 node | Datastore thứ 4 — chỉ còn datastore2 (12.8% trống) → cần datastore mới |
+| Thêm 1 VMDK 150 GB mỗi storage node (OSD thứ 2) | +150 GB | Datastore đủ chỗ ≥ 20% trống; RAM: OSD thứ 2 cần thêm 4 GiB request → request node ≈ 10 GiB / 14.9 (vẫn vừa), limit vượt allocatable → hạ limit OSD về 5 GiB hoặc nâng VM lên 24 GB |
+| Thêm storage node thứ 4 (1 × 150 GB) | +50 GB, và cluster có chỗ tái tạo bản sao thứ 3 khi mất 1 node | Cần datastore mới (chỉ còn datastore2, đã loại) |
 | Tăng kích thước VMDK hiện có | Tuỳ | BlueStore expand trên OSD raw device phải kiểm chứng trên cluster test trước |
 | Datastore/đĩa vật lý mới | Tuỳ | Phương án bền vững nhất |
 
 ## 10. Cần xác nhận
 
-1. Chấp nhận tiêu chí bắt buộc nâng RAM ở mục 4.
-2. Danh sách ứng viên onboard ở mục 7.1 (chốt sau khi có `du` thật).
-3. Hoãn CephFS hay triển khai ngay.
+1. Bảng request/limit mục 3 (sẽ đưa vào values `rook-ceph-cluster` ở Phase 5).
+2. Ánh xạ thực tế VM → datastore để cập nhật mục 8.
+3. Danh sách ứng viên onboard ở mục 7.1 (chốt sau khi có `du` thật).
+4. Tắt Memory Hot Plug trên VM đang bật trước Phase 5.

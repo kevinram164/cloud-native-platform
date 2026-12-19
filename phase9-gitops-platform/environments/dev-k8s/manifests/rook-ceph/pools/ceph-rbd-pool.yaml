@@ -1,0 +1,17 @@
+# RBD pool backing StorageClasses ceph-rbd / ceph-rbd-test (Phase 6).
+# Design: docs/rook-ceph/02-architecture-lld.md section 6.1
+apiVersion: ceph.rook.io/v1
+kind: CephBlockPool
+metadata:
+  name: ceph-rbd-pool
+  namespace: rook-ceph
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
+spec:
+  failureDomain: host
+  replicated:
+    size: 3
+    requireSafeReplicaSize: true
+  enableRBDStats: true
+  parameters:
+    target_size_ratio: "0.75"

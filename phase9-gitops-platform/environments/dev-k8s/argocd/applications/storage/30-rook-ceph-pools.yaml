@@ -1,0 +1,25 @@
+# CephBlockPool(s) — ns rook-ceph
+# Manifests: environments/dev-k8s/manifests/rook-ceph/pools
+# Sync only after CephCluster reports HEALTH_OK with 3 OSDs up/in. Manual sync only.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: storage-rook-ceph-pools
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: phase9-gitops
+    app.kubernetes.io/component: storage
+    platform/environment: dev-k8s
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  project: storage
+  source:
+    repoURL: https://github.com/kevinram164/cloud-native-platform.git
+    targetRevision: main
+    path: phase9-gitops-platform/environments/dev-k8s/manifests/rook-ceph/pools
+    directory:
+      recurse: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: rook-ceph

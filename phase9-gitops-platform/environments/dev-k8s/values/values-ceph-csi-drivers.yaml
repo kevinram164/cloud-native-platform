@@ -1,0 +1,49 @@
+# Ceph-CSI drivers (OperatorConfig + Driver CRs) — chart ceph-csi-operator/ceph-csi-drivers 1.1.1, namespace rook-ceph.
+# Base: Rook-recommended values for v1.21.4 (deploy/charts/ceph-csi-drivers/values.yaml), plus placement overrides.
+# Design: docs/rook-ceph/04-node-scheduling.md section 5.2
+# This chart creates no StorageClass / VolumeSnapshotClass (lists left empty); those are managed in Phase 6.
+
+operatorConfig:
+  namespace: rook-ceph
+  driverSpecDefaults:
+    imageSet:
+      name: rook-csi-operator-image-set-configmap
+    nodePlugin:
+      priorityClassName: system-node-critical
+    controllerPlugin:
+      priorityClassName: system-cluster-critical
+      replicas: 2
+
+drivers:
+  rbd:
+    enabled: true
+    name: rook-ceph.rbd.csi.ceph.com
+    snapshotPolicy: volumeSnapshot
+    nodePlugin:
+      # Must be set on the Driver itself: the chart always renders `tolerations: []` here,
+      # and an empty (non-nil) list overrides OperatorConfig defaults.
+      # Add a toleration here before scheduling Ceph-PVC workloads onto any newly tainted app node.
+      tolerations:
+        - key: workload
+          operator: Equal
+          value: ai
+          effect: NoSchedule
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: storage
+                    operator: NotIn
+                    values: ["ceph"]
+    controllerPlugin:
+      tolerations: []
+  cephfs:
+    enabled: false
+    name: rook-ceph.cephfs.csi.ceph.com
+  nfs:
+    enabled: false
+    name: rook-ceph.nfs.csi.ceph.com
+  nvmeof:
+    enabled: false
+    name: rook-ceph.nvmeof.csi.ceph.com

@@ -81,13 +81,13 @@
         <mxCell id="sto" value="Storage nodes — label storage=ceph, taint dedicated=storage:NoSchedule — Ceph host network (msgr2 :3300, OSD :6800-7300)" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=10;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
           <mxGeometry x="100" y="380" width="880" height="320" as="geometry" />
         </mxCell>
-        <mxCell id="s1" value="&lt;b&gt;npd-storage01&lt;/b&gt;&lt;br&gt;4 vCPU / 8 GB&lt;br&gt;MON · MGR · OSD.0&lt;br&gt;OS 40 GB + data 150 GB" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+        <mxCell id="s1" value="&lt;b&gt;npd-storage01&lt;/b&gt;&lt;br&gt;4 vCPU / 16 GB&lt;br&gt;MON · MGR · OSD.0&lt;br&gt;OS 40 GB + data 150 GB" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
           <mxGeometry x="130" y="430" width="250" height="110" as="geometry" />
         </mxCell>
-        <mxCell id="s2" value="&lt;b&gt;npd-storage02&lt;/b&gt;&lt;br&gt;4 vCPU / 8 GB&lt;br&gt;MON · MGR · MDS · OSD.1&lt;br&gt;OS 40 GB + data 150 GB" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+        <mxCell id="s2" value="&lt;b&gt;npd-storage02&lt;/b&gt;&lt;br&gt;4 vCPU / 16 GB&lt;br&gt;MON · MGR · MDS · OSD.1&lt;br&gt;OS 40 GB + data 150 GB" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
           <mxGeometry x="415" y="430" width="250" height="110" as="geometry" />
         </mxCell>
-        <mxCell id="s3" value="&lt;b&gt;npd-storage03&lt;/b&gt;&lt;br&gt;4 vCPU / 8 GB&lt;br&gt;MON · MDS · OSD.2&lt;br&gt;OS 40 GB + data 150 GB" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+        <mxCell id="s3" value="&lt;b&gt;npd-storage03&lt;/b&gt;&lt;br&gt;4 vCPU / 16 GB&lt;br&gt;MON · MDS · OSD.2&lt;br&gt;OS 40 GB + data 150 GB" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
           <mxGeometry x="700" y="430" width="250" height="110" as="geometry" />
         </mxCell>
         <mxCell id="pools" value="Pools: ceph-rbd-pool (size 3 / min_size 2, failureDomain host) · cephfs-metadata · cephfs-data0 · .mgr&lt;br&gt;Raw 450 GB → usable ~150 GB → operate ≤ 105 GB" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">

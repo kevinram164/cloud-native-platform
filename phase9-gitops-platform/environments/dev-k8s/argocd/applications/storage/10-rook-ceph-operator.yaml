@@ -1,0 +1,41 @@
+# Rook operator + CRDs + ceph-csi-operator — ns rook-ceph
+# Values: environments/dev-k8s/values/values-rook-ceph-operator.yaml
+# Manual sync only (no automated). No resources-finalizer: deleting this Application must never cascade to CRDs.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: storage-rook-ceph-operator
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: phase9-gitops
+    app.kubernetes.io/component: storage
+    platform/environment: dev-k8s
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  project: storage
+  sources:
+    - repoURL: https://charts.rook.io/release
+      chart: rook-ceph
+      targetRevision: v1.21.4
+      helm:
+        releaseName: rook-ceph
+        valueFiles:
+          - $values/phase9-gitops-platform/environments/dev-k8s/values/values-rook-ceph-operator.yaml
+    - repoURL: https://github.com/kevinram164/cloud-native-platform.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: rook-ceph
+  syncPolicy:
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: privileged
+        pod-security.kubernetes.io/audit: privileged
+        pod-security.kubernetes.io/warn: privileged
+    syncOptions:
+      - CreateNamespace=true
+      # Rook CRDs exceed the client-side last-applied annotation limit.
+      - ServerSideApply=true
+      - PruneLast=true

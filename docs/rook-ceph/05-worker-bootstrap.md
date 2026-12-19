@@ -13,6 +13,7 @@
 | `bootstrap-storage.yml` | Hostname, DNS/NTP, tắt swap, module/sysctl, containerd, kubeadm/kubelet/kubectl 1.34.12 (hold), lvm2/udev | Chỉ 3 storage VM; **không join** |
 | `join-cluster.yml` | Tạo token 15 phút trên `npd-master`, join **từng node một** kèm taint, gắn label role, thu hồi token | Storage VM + 1 bootstrap token + label trên node mới |
 | `validate-storage.yml` | Kiểm tra sau join (tiêu chí nghiệm thu) | **Chỉ đọc** |
+| `audit-firewall.yml` | Trạng thái ufw/nftables/iptables, port Ceph trống (`--tags pre`), MON 3300 reachable (`--tags post`) — Phase 5 | **Chỉ đọc** |
 
 Không playbook nào chạy `wipefs -a`, `sgdisk --zap-all`, `dd`, `mkfs`, `pvcreate`, `kubeadm reset`, hay sửa node hiện có.
 
@@ -21,7 +22,7 @@ Không playbook nào chạy `wipefs -a`, `sgdisk --zap-all`, `dd`, `mkfs`, `pvcr
 - **Copy cấu hình từ node đang chạy, không đoán.** Repo không ghi lại containerd 2.2.1 được cài từ đâu (Docker repo hay binary). Lấy đúng gói/version/config từ `npd-worker01` để node mới giống hệt node cũ, tránh lỗi khác cgroup driver hoặc không tin cert Harbor.
 - **Taint đặt ngay lúc join** (`JoinConfiguration.nodeRegistration.taints`). Nếu gắn taint sau, scheduler có thể đặt pod ứng dụng lên node mới trong vài giây đó.
 - **`node-role.kubernetes.io/storage` gắn bằng kubectl** vì kubelet bị NodeRestriction chặn tự gắn label `node-role.kubernetes.io/*`. Hai label `storage=ceph`, `workload=storage` được kubelet tự gắn khi đăng ký.
-- **Reserve tài nguyên cho OS** (`systemReserved`/`kubeReserved` 256Mi + 200m mỗi loại, eviction 200Mi) qua kubeadm patch `kubeletconfiguration` — chỉ áp lên node mới, không sửa ConfigMap `kubelet-config` dùng chung. Lý do: VM 8 GB, Ceph OSD/MON cần biết chắc lượng RAM thật sự còn lại (xem `03-resource-sizing.md`).
+- **Reserve tài nguyên cho OS** (`systemReserved`/`kubeReserved` 256Mi + 200m mỗi loại, eviction 200Mi) qua kubeadm patch `kubeletconfiguration` — chỉ áp lên node mới, không sửa ConfigMap `kubelet-config` dùng chung. Lý do: Ceph OSD/MON cần biết chắc lượng RAM thật sự còn lại (xem `03-resource-sizing.md`).
 - **Token không bao giờ nằm trong Git/log.** Token được tạo lúc chạy, TTL 15 phút, các task liên quan đều `no_log`, file JoinConfiguration (mode 0600) bị xoá ngay sau join và token bị `kubeadm token delete`.
 - **Kiểm tra disk chỉ đọc, dừng khi nghi ngờ.** Script `files/validate-disks.sh` chỉ dùng `lsblk`, `blkid -p`, `findmnt`, `pvs/vgs/lvs`, `wipefs -n`. Disk chỉ được nhận nếu: không phải disk OS, dung lượng 150 GB ± 5, không partition, không filesystem, không signature, không là LVM PV, không mount, không holder, có đường dẫn ổn định `/dev/disk/by-id`. Có 0 hoặc >1 disk hợp lệ → **dừng**, không tự wipe.
 
@@ -32,7 +33,7 @@ Không playbook nào chạy `wipefs -a`, `sgdisk --zap-all`, `dd`, `mkfs`, `pvcr
 | Mục | Giá trị |
 |-----|---------|
 | Tên VM / hostname | `npd-storage01` (datastore1), `npd-storage02` (datastore3), `npd-storage03` (datastore4) |
-| CPU / RAM | 4 vCPU, 8 GB, **reserve 100% RAM**, không đặt CPU limit |
+| CPU / RAM | 4 vCPU, 16 GB (thực tế), **reserve 100% RAM**, tắt Memory Hot Plug, không đặt CPU limit |
 | Disk 1 (OS) | 40 GB, cùng datastore với VM |
 | Disk 2 (Ceph) | 150 GB, **Thick Provision Eager Zeroed**, cùng datastore, **controller PVSCSI riêng** (SCSI 1:0), mode **Independent – Persistent** |
 | Advanced setting | `disk.EnableUUID = TRUE` (bắt buộc, để có `/dev/disk/by-id`) |

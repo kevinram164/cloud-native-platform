@@ -1,0 +1,71 @@
+---
+# Read-only host firewall / port audit for Ceph on host network (Phase 5).
+# Changes nothing: no ufw/nftables/iptables writes.
+# Before CephCluster:  ansible-playbook playbooks/audit-firewall.yml --tags pre
+# After CephCluster:   ansible-playbook playbooks/audit-firewall.yml --tags post
+
+- name: Host firewall state and Ceph port usage
+  hosts: storage_nodes:reference_nodes
+  gather_facts: false
+  become: true
+  tags: [pre, post]
+  tasks:
+    - name: ufw status
+      ansible.builtin.command: ufw status
+      register: audit_ufw
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: nftables tables (names only)
+      ansible.builtin.command: nft list tables
+      register: audit_nft
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: iptables INPUT/FORWARD default policies
+      ansible.builtin.shell: "iptables -S | grep -E '^-P (INPUT|FORWARD)'"
+      register: audit_ipt
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Listening TCP sockets on Ceph ports (3300, 6789, 6800-7300, 8443, 9283, 9926)
+      ansible.builtin.shell: >-
+        ss -Htlnp '( sport = :3300 or sport = :6789 or sport = :8443 or sport = :9283 or sport = :9926
+        or ( sport >= :6800 and sport <= :7300 ) )'
+      register: audit_ss
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg:
+          - "ufw: {{ audit_ufw.stdout_lines | default(['n/a']) | first }}"
+          - "nft tables: {{ audit_nft.stdout_lines | default([]) | join(', ') }}"
+          - "iptables policies: {{ audit_ipt.stdout_lines | default([]) | join(', ') }}"
+          - "ceph-port listeners: {{ audit_ss.stdout_lines | default([]) | length }}"
+          - "{{ audit_ss.stdout_lines | default([]) }}"
+
+    - name: Ceph ports are free before deployment
+      ansible.builtin.assert:
+        that: audit_ss.stdout_lines | default([]) | length == 0
+        fail_msg: "Ceph ports already in use on {{ inventory_hostname }} — investigate before creating the CephCluster"
+      # Play-level tags are inherited, so gate on the requested tag instead of tagging this task.
+      when:
+        - "'storage_nodes' in group_names"
+        - "'pre' in ansible_run_tags"
+
+- name: Reachability of Ceph MON msgr2 from an application worker
+  hosts: reference_nodes
+  gather_facts: false
+  become: false
+  tags: [post]
+  tasks:
+    - name: TCP 3300 reachable on every storage node
+      ansible.builtin.shell: "timeout 3 bash -c '</dev/tcp/{{ hostvars[item].ansible_host }}/3300'"
+      loop: "{{ groups['storage_nodes'] }}"
+      changed_when: false
+      check_mode: false

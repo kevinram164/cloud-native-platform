@@ -1,0 +1,214 @@
+# CephCluster + toolbox + ServiceMonitors — chart rook-release/rook-ceph-cluster v1.21.4, namespace rook-ceph.
+# Design: docs/rook-ceph/02-architecture-lld.md (sections 4-6), 03-resource-sizing.md (section 3), 04-node-scheduling.md
+# Pools are managed separately (manifests/rook-ceph/pools); StorageClasses/VolumeSnapshotClasses in Phase 6.
+
+operatorNamespace: rook-ceph
+clusterName: rook-ceph
+
+cephImage:
+  repository: quay.io/ceph/ceph
+  tag: v20.2.4
+  allowUnsupported: false
+
+toolbox:
+  enabled: true
+  tolerations: []
+  affinity: {}
+  resources:
+    limits:
+      memory: 256Mi
+    requests:
+      cpu: 50m
+      memory: 64Mi
+
+monitoring:
+  enabled: true
+  metricsDisabled: false
+  # Ceph alert rules are enabled in Phase 8, after the cluster has reached HEALTH_OK.
+  createPrometheusRules: false
+
+cephClusterMetadata:
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
+
+cephClusterSpec:
+  dataDirHostPath: /var/lib/rook
+  skipUpgradeChecks: false
+  continueUpgradeAfterChecksEvenIfNotHealthy: false
+  waitTimeoutForHealthyOSDInMinutes: 10
+  upgradeOSDRequiresHealthyPGs: true
+
+  mon:
+    count: 3
+    allowMultiplePerNode: false
+
+  mgr:
+    count: 2
+    allowMultiplePerNode: false
+    modules:
+      - name: rook
+        enabled: false
+
+  dashboard:
+    enabled: true
+    ssl: true
+
+  network:
+    provider: host
+    connections:
+      encryption:
+        enabled: false
+      compression:
+        enabled: false
+      requireMsgr2: true
+
+  crashCollector:
+    disable: false
+    daysToRetain: 30
+
+  # Daemons log to stdout; fluent-bit already ships container logs.
+  logCollector:
+    enabled: false
+
+  cleanupPolicy:
+    # Never set "yes-really-destroy-data" through GitOps.
+    confirmation: ""
+    allowUninstallWithVolumes: false
+
+  removeOSDsIfOutAndSafeToRemove: false
+
+  priorityClassNames:
+    mon: system-node-critical
+    osd: system-node-critical
+    mgr: system-cluster-critical
+
+  disruptionManagement:
+    managePodBudgets: true
+    osdMaintenanceTimeout: 30
+
+  cephConfig:
+    global:
+      osd_pool_default_size: "3"
+      osd_pool_default_min_size: "2"
+    mon:
+      mon_memory_target: "1073741824"
+    osd:
+      osd_mclock_profile: high_client_ops
+
+  placement:
+    all:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: storage
+                  operator: In
+                  values: ["ceph"]
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: storage
+          effect: NoSchedule
+
+  # No CPU limits on Ceph daemons (CFS throttling delays OSD heartbeats).
+  resources:
+    osd:
+      requests:
+        cpu: "1000m"
+        memory: "4Gi"
+      limits:
+        memory: "6Gi"
+    mon:
+      requests:
+        cpu: "500m"
+        memory: "1Gi"
+      limits:
+        memory: "2Gi"
+    mgr:
+      requests:
+        cpu: "250m"
+        memory: "512Mi"
+      limits:
+        memory: "1536Mi"
+    mgr-sidecar:
+      requests:
+        cpu: "20m"
+        memory: "40Mi"
+      limits:
+        memory: "100Mi"
+    crashcollector:
+      requests:
+        cpu: "20m"
+        memory: "60Mi"
+      limits:
+        memory: "60Mi"
+    exporter:
+      requests:
+        cpu: "20m"
+        memory: "50Mi"
+      limits:
+        memory: "128Mi"
+    prepareosd:
+      # No memory limit: one-time burst during OSD creation.
+      requests:
+        cpu: "100m"
+        memory: "50Mi"
+    cleanup:
+      requests:
+        cpu: "100m"
+        memory: "100Mi"
+      limits:
+        memory: "1Gi"
+    cmd-reporter:
+      requests:
+        cpu: "100m"
+        memory: "100Mi"
+      limits:
+        memory: "1Gi"
+
+  storage:
+    useAllNodes: false
+    useAllDevices: false
+    nodes:
+      - name: npd-storage01
+        devices:
+          - name: "/dev/disk/by-id/wwn-0x6000c298e4bd9bf121cea19e811a10df"
+      - name: npd-storage02
+        devices:
+          - name: "/dev/disk/by-id/wwn-0x6000c29a4fca010bcc1d5d846b91fcd9"
+      - name: npd-storage03
+        devices:
+          - name: "/dev/disk/by-id/wwn-0x6000c29ba4d58a9ab77af8451094de65"
+
+  healthCheck:
+    daemonHealth:
+      mon:
+        disabled: false
+        interval: 45s
+      osd:
+        disabled: false
+        interval: 60s
+      status:
+        disabled: false
+        interval: 60s
+    livenessProbe:
+      mon:
+        disabled: false
+      mgr:
+        disabled: false
+      osd:
+        disabled: false
+
+# The chart defaults would create a default StorageClass "ceph-block", a CephFilesystem and an RGW object store.
+cephBlockPools: []
+cephFileSystems: []
+cephObjectStores: []
+cephFileSystemVolumeSnapshotClass:
+  enabled: false
+cephBlockPoolsVolumeSnapshotClass:
+  enabled: false
+
+ingress:
+  dashboard: {}
+route:
+  dashboard: {}

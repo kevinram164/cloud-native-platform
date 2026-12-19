@@ -29,8 +29,8 @@ Rook-Ceph mang lại mô hình tương tự OpenShift Data Foundation (ODF): d�
 
 | Hạng mục | Giá trị |
 |----------|---------|
-| Storage VM | 3 VM, 4 vCPU, **8 GB RAM** (chấp nhận rủi ro, có tiêu chí bắt buộc nâng — xem sizing), OS disk 40 GB |
-| Data disk | **150 GB** mỗi VM, thick provisioned, mỗi VM nằm trọn trên một datastore: datastore1 / datastore3 / datastore4 |
+| Storage VM | 3 VM, 4 vCPU, **16 GB RAM** reserve 100% (thực tế, xác nhận ở Phase 3), OS disk 40 GB |
+| Data disk | **150 GB** mỗi VM, thick provisioned, mỗi VM nằm trọn trên một datastore riêng (không dùng datastore2) |
 | Phần mềm | Rook **v1.21.4**, Ceph **v20.2.4 Tentacle**, ceph-csi-operator (subchart của Rook) |
 | Dung lượng | Raw 450 GB → khả dụng ~150 GB → vận hành tối đa ~105 GB |
 | Mạng Ceph | **Host network** (IP VM), cần firewall host cho port Ceph |
@@ -135,7 +135,7 @@ Kết luận cho người vận hành: thiết kế này bảo vệ trước l�
 
 - **Dung lượng**: mỗi GB dữ liệu tốn 3 GB raw → 450 GB raw chỉ còn ~150 GB khả dụng.
 - **Disk I/O**: mỗi lần ghi ứng dụng sinh 3 lần ghi trên 3 datastore (cộng metadata BlueStore và WAL); các datastore này đang phục vụ VM khác → có thể làm tăng latency cho toàn host.
-- **CPU/RAM**: OSD tiêu tốn CPU cho checksum, replication, recovery; trên 4 vCPU/8 GB, recovery sau sự cố sẽ cạnh tranh tài nguyên với chính các daemon Ceph.
+- **CPU/RAM**: OSD tiêu tốn CPU cho checksum, replication, recovery; trên 4 vCPU/16 GB, recovery sau sự cố sẽ cạnh tranh tài nguyên với chính các daemon Ceph.
 - **Mạng**: replication giữa VM trên cùng vSwitch không đi ra NIC vật lý, nhưng tiêu tốn CPU host.
 
 ## 6. Mạng
@@ -225,7 +225,7 @@ Dùng kube-prometheus-stack hiện có (selector `{}` nên tự nhận ServiceMo
 |--------|-----------|
 | Không physical HA, 1 NIC | Chấp nhận (giới hạn hạ tầng), ghi rõ trong tài liệu |
 | Ánh xạ datastore → đĩa vật lý chưa rõ | **Mở** — cần `esxcli` trước Phase 5 |
-| RAM 8 GB | Chấp nhận có điều kiện; tiêu chí bắt buộc nâng RAM trong `03-resource-sizing.md` |
+| RAM 16 GB | Đủ cho RBD-only kể cả recovery (~58%); ngưỡng theo dõi trong `03-resource-sizing.md` mục 4 |
 | Dung lượng 105 GB vận hành | Chấp nhận; migration có chọn lọc |
 | Cilium 1.16 EOL | Giảm thiểu bằng host network cho Ceph; nâng Cilium ở track riêng |
 | Không có backup tự động | **Mở** — phải giải quyết trước khi đưa dữ liệu production lên Ceph |
