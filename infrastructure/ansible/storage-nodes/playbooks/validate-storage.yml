@@ -76,7 +76,8 @@
         taints: "{{ node.spec.taints | default([]) }}"
       ansible.builtin.assert:
         that:
-          - ready == 'True'
+          # Ansible templating turns the string "True" into a boolean, so compare as bool.
+          - ready | bool
           - node.metadata.labels[storage_node_role_label] | default('') == 'true'
           - node.metadata.labels.storage | default('') == storage_node_labels.storage
           - node.metadata.labels.workload | default('') == storage_node_labels.workload
