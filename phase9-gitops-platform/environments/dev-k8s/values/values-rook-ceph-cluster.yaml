@@ -52,6 +52,9 @@ cephClusterSpec:
   dashboard:
     enabled: true
     ssl: true
+    # Queried server-side by the mgr; mgr uses host network with ClusterFirstWithHostNet DNS.
+    prometheusEndpoint: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
+    prometheusEndpointSSLVerify: false
 
   network:
     provider: host
@@ -225,7 +228,17 @@ cephFileSystemVolumeSnapshotClass:
 cephBlockPoolsVolumeSnapshotClass:
   enabled: false
 
+# Internal-only, same pattern as other platform UIs: TLS terminates at the F5, HAProxy re-encrypts
+# to the mgr (dashboard ssl: true). Must never be published on an Internet-facing VIP.
 ingress:
-  dashboard: {}
+  dashboard:
+    ingressClassName: haproxy
+    annotations:
+      haproxy.org/ssl-redirect: "false"
+      haproxy.org/server-ssl: "true"
+    host:
+      name: npd-ceph.co
+      path: /
+      pathType: Prefix
 route:
   dashboard: {}

@@ -42,3 +42,4 @@ domains:
   prometheus: npd-prometheus.co
   alertmanager: npd-alertmanager.co
   kibana: npd-kibana.co
+  ceph: npd-ceph.co

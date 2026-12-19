@@ -42,6 +42,7 @@ DNS (hoặc `hosts` trên máy client) trỏ các tên sau về `10.100.1.100`:
 | `npd-prometheus.co` | `monitoring/kube-prometheus-stack-prometheus:9090` | platform |
 | `npd-alertmanager.co` | `monitoring/kube-prometheus-stack-alertmanager:9093` | platform |
 | `npd-kibana.co` | `observability/kb-kb-http:5601` | platform |
+| `npd-ceph.co` | `rook-ceph/rook-ceph-mgr-dashboard:8443` (HTTPS, chỉ nội bộ) | platform |
 | `npd-banking.co` | Ingress `npd-banking` (frontend + Kong) | banking-demo |
 | `npd-shop.co` | `npd-shop/shop-web:8080` | npd-shop |
 | `npd-fineract.co` / `npd-mifos.co` | fineract-server / mifos-webapp | npd-fineract |
