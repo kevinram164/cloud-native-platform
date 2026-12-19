@@ -23,6 +23,9 @@ spec:
       values: |
         persistence:
           enabled: true
+          # Ceph RBD since the Phase 9 migration; the NFS PVC jenkins is kept as fallback.
+          # PVC pre-created and filled: manifests/rook-ceph/migration/wave1-pvcs.yaml
+          existingClaim: jenkins-ceph
           storageClass: nfs-csi
           size: 8Gi
           accessMode: ReadWriteOnce
@@ -30,8 +33,10 @@ spec:
           image:
             registry: docker.io
             repository: jenkins/jenkins
-            tag: "lts-jdk17"
-            pullPolicy: Always
+            # Pinned to the version running before the Ceph cutover (same digest as lts-jdk17 then);
+            # pinned plugin versions above are only tested against this core.
+            tag: "2.541.3-lts-jdk17"
+            pullPolicy: IfNotPresent
           admin:
             createSecret: false
           # Chart chạy tpl trên podAnnotations: template Vault bọc trong {{` `}} để Helm giữ nguyên.
