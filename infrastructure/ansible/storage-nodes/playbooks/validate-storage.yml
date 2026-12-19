@@ -9,7 +9,7 @@
   tasks:
     - name: Services active
       ansible.builtin.command: "systemctl is-active {{ item }}"
-      loop: [containerd, kubelet, chrony, systemd-udevd]
+      loop: [containerd, kubelet, systemd-timesyncd, systemd-udevd]
       changed_when: false
       check_mode: false
 

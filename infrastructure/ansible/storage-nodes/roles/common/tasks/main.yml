@@ -16,21 +16,30 @@
   ansible.builtin.lineinfile:
     path: /etc/hosts
     regexp: '^127\.0\.1\.1\s'
-    line: "127.0.1.1 {{ inventory_hostname }}"
+    line: "127.0.1.1 {{ inventory_hostname }}.{{ node_domain }} {{ inventory_hostname }}"
 
+- name: Read current /etc/hosts
+  ansible.builtin.slurp:
+    src: /etc/hosts
+  register: common_etc_hosts
+
+# Lines that already map the IP to the same names are left untouched (no whitespace churn).
 - name: Add static host entries
   ansible.builtin.lineinfile:
     path: /etc/hosts
     regexp: '^{{ item.ip | regex_escape }}\s'
     line: "{{ item.ip }} {{ item.names | join(' ') }}"
   loop: "{{ extra_hosts_entries }}"
+  when: >-
+    common_etc_hosts.content | b64decode | regex_search(
+      '(?m)^' ~ (item.ip | regex_escape) ~ '\s+' ~ (item.names | map('regex_escape') | join('\s+')) ~ '\s*$'
+    ) is none
 
 - name: Install base packages
   ansible.builtin.apt:
     name:
       - apt-transport-https
       - ca-certificates
-      - chrony
       - conntrack
       - curl
       - gpg
@@ -62,20 +71,28 @@
         mode: "0644"
       notify: Restart systemd-resolved
 
-- name: Configure chrony servers
+# Same time client as the existing nodes (systemd-timesyncd); installing chrony would remove it.
+- name: Configure NTP servers for systemd-timesyncd
   when: ntp_servers | length > 0
-  ansible.builtin.copy:
-    dest: /etc/chrony/sources.d/npd-storage.sources
-    content: |
-      {% for s in ntp_servers %}
-      server {{ s }} iburst
-      {% endfor %}
-    mode: "0644"
-  notify: Reload chrony sources
+  block:
+    - name: Create timesyncd drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/timesyncd.conf.d
+        state: directory
+        mode: "0755"
 
-- name: Enable chrony
+    - name: Write timesyncd drop-in
+      ansible.builtin.copy:
+        dest: /etc/systemd/timesyncd.conf.d/90-npd-storage.conf
+        content: |
+          [Time]
+          NTP={{ ntp_servers | join(' ') }}
+        mode: "0644"
+      notify: Restart systemd-timesyncd
+
+- name: Enable systemd-timesyncd
   ansible.builtin.service:
-    name: chrony
+    name: systemd-timesyncd
     state: started
     enabled: true
 

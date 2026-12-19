@@ -30,11 +30,12 @@ extra_hosts_entries:
   - { ip: "10.100.1.123", names: ["npd-worker03"] }
   - { ip: "10.100.1.124", names: ["npd-worker04"] }
   - { ip: "10.100.1.125", names: ["npd-worker05"] }
-  - { ip: "10.100.1.131", names: ["npd-storage01"] }
-  - { ip: "10.100.1.132", names: ["npd-storage02"] }
-  - { ip: "10.100.1.133", names: ["npd-storage03"] }
+  - { ip: "10.100.1.131", names: ["npd-storage01.npd.local", "npd-storage01"] }
+  - { ip: "10.100.1.132", names: ["npd-storage02.npd.local", "npd-storage02"] }
+  - { ip: "10.100.1.133", names: ["npd-storage03.npd.local", "npd-storage03"] }
 
 # --- Name resolution and time ---
+node_domain: npd.local
 dns_servers: []                  # REQUIRED unless DHCP/netplan already provides correct DNS
 dns_search_domains: []
 ntp_servers: []                  # REQUIRED unless default Ubuntu NTP is reachable
