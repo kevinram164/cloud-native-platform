@@ -91,8 +91,8 @@ argocd app sync storage-ceph-csi-drivers
 Kiểm chứng:
 
 ```bash
-kubectl -n rook-ceph get operatorconfigs.csi.ceph.com,drivers.csi.ceph.com
-kubectl -n rook-ceph get drivers.csi.ceph.com rook-ceph.rbd.csi.ceph.com -o jsonpath='{.spec.nodePlugin.tolerations}'
+kubectl -n rook-ceph get operatorconfigs.csi.ceph.io,drivers.csi.ceph.io
+kubectl -n rook-ceph get drivers.csi.ceph.io rook-ceph.rbd.csi.ceph.com -o jsonpath='{.spec.nodePlugin.tolerations}'
 ```
 
 Node plugin/controller có thể chưa lên đầy đủ cho tới khi CephCluster tạo `CephConnection` ở bước 3 — kiểm chứng DaemonSet ở bước 3.

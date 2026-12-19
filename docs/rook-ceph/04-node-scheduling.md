@@ -102,7 +102,7 @@ Render thử với values bên dưới (`helm template`): chỉ tạo `OperatorC
 
 ### 5.2 `ceph-csi-drivers` — CSI placement
 
-Rủi ro đã kiểm chứng từ mã nguồn ceph-csi-operator v1.1.0 (`mergeDriverSpecs`: `if dest.Tolerations == nil { dest.Tolerations = src.Tolerations }`): template chart luôn render `tolerations: []` trong `Driver`; mảng rỗng **không phải nil** nên **ghi đè** toleration mặc định của `OperatorConfig`. Vì vậy toleration phải khai báo **trực tiếp ở `drivers.rbd`**, không chỉ ở `operatorConfig.driverSpecDefaults`.
+Rủi ro đã kiểm chứng từ mã nguồn ceph-csi-operator v1.1.0 (`mergeDriverSpecs`: `if dest.Tolerations == nil { dest.Tolerations = src.Tolerations }`): template chart luôn render `tolerations: []` trong `Driver`; mảng rỗng **không phải nil** nên **ghi đè** toleration mặc định của `OperatorConfig`. Vì vậy toleration phải khai báo **trực tiếp ở `drivers.rbd`**, không chỉ ở `operatorConfig.driverSpecDefaults`. Tương tự với `controllerPlugin.replicas` (chart mặc định 1 ở cấp driver — phát hiện khi triển khai bước 2 Phase 5).
 
 ```yaml
 # values-ceph-csi-drivers.yaml (draft — layered on Rook's recommended values for v1.21.4)
@@ -214,7 +214,7 @@ kubectl -n rook-ceph get pods -o wide | grep -E 'operator|ctrlplugin|tools'
 kubectl -n rook-ceph get ds -o wide
 kubectl -n rook-ceph get pods -o wide | grep nodeplugin
 # Effective tolerations on the Driver (must not be empty)
-kubectl -n rook-ceph get drivers.csi.ceph.com rook-ceph.rbd.csi.ceph.com -o jsonpath='{.spec.nodePlugin.tolerations}'
+kubectl -n rook-ceph get drivers.csi.ceph.io rook-ceph.rbd.csi.ceph.com -o jsonpath='{.spec.nodePlugin.tolerations}'
 ```
 
 ## 7. Quyết định: `instana-agent` chạy trên storage node (chốt 2026-12-19)

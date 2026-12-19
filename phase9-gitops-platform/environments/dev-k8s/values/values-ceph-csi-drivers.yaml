@@ -37,6 +37,8 @@ drivers:
                     operator: NotIn
                     values: ["ceph"]
     controllerPlugin:
+      # Chart default for drivers.*.controllerPlugin.replicas is 1 and overrides OperatorConfig.
+      replicas: 2
       tolerations: []
   cephfs:
     enabled: false
