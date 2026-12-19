@@ -88,8 +88,9 @@ MANIFEST=$(jq -n --arg ns "$NS" --arg job "$JOB" --arg src "$SRC" --arg dst "$DS
     spec: {
       restartPolicy: "Never",
       automountServiceAccountToken: false,
-      securityContext: {runAsUser: 0, runAsGroup: 0},
+      securityContext: {runAsUser: 0, runAsGroup: 0, seccompProfile: {type: "RuntimeDefault"}},
       containers: [{name: "copy", image: $image, command: ["/bin/sh", "-c", $script],
+        securityContext: {allowPrivilegeEscalation: false},
         resources: {requests: {cpu: "100m", memory: "64Mi"}, limits: {memory: "512Mi"}},
         volumeMounts: [{name: "src", mountPath: "/src", readOnly: true}, {name: "dst", mountPath: "/dst"}]}],
       volumes: [{name: "src", persistentVolumeClaim: {claimName: $src, readOnly: true}},
