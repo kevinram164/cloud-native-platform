@@ -97,12 +97,12 @@ pvc expand ceph-rbd-test 2Gi; pod a2 expand
 kubectl -n $NS wait pod/a2 --for=condition=Ready --timeout=180s
 kubectl -n $NS exec a2 -- df -h /data                 # ~2G
 kubectl -n $NS patch pvc expand -p '{"spec":{"resources":{"requests":{"storage":"4Gi"}}}}'
-sleep 30
+sleep 120
 kubectl -n $NS get pvc expand                         # CAPACITY 4Gi
-kubectl -n $NS exec a2 -- df -h /data                 # ~4G, pod không restart
+kubectl -n $NS exec a2 -- df -h /data                 # ~3.9G, pod không restart
 ```
 
-Đạt: dung lượng mới thấy trong pod, `RESTARTS` = 0.
+Đạt: dung lượng mới thấy trong pod, `RESTARTS` = 0. Hai giai đoạn: resizer mở rộng RBD image (~5 s), sau đó kubelet mở rộng ext4 online ở chu kỳ sync volume kế tiếp (~60–90 s, event `FileSystemResizeSuccessful`). Trước khi kubelet chạy, PVC vẫn hiện dung lượng cũ — không phải lỗi.
 
 ### A3 — Di chuyển pod sang node khác (giữ dữ liệu)
 
@@ -256,19 +256,19 @@ PV nào còn sót của `ceph-rbd` (Retain) → dùng cách dọn ở A1 (patch 
 
 | Bài | Kết quả | Số liệu / ghi chú |
 |-----|---------|-------------------|
-| A1 Retain | | |
-| A2 Expand online | | |
-| A3 Move pod | | thời gian detach/attach: |
-| A4 RWO Multi-Attach | | |
-| A5 Snapshot Retain | | |
-| A6 Raw block | | |
-| T6.1 randwrite 4k qd32 | | IOPS / lat avg |
-| T6.2 randread 4k qd32 | | |
-| T6.3 randrw 70/30 | | |
-| T6.4 seqwrite 1M | | MB/s |
-| T6.5 seqread 1M | | |
-| T6.6 randwrite 4k qd1 | | lat avg / p99 |
-| T6.7 fdatasync 4k | | IOPS / sync p99 |
+| A1 Retain | ✅ Đạt | Xoá PVC → PV `Released`, image `csi-vol-*` còn; patch `Delete` → PV + image bị xoá qua CSI trong < 15 s |
+| A2 Expand online | ✅ Đạt | 2Gi → 4Gi (`df` 1.9G → 3.9G), pod không restart; RBD resize ~5 s, ext4 resize bởi kubelet ~82 s |
+| A3 Move pod | ✅ Đạt | worker02 → worker03, dữ liệu `move-ok` còn nguyên; detach/attach + pod Ready: **10 s** |
+| A4 RWO Multi-Attach | ✅ Đạt | Pod thứ hai trên worker04 kẹt `ContainerCreating`, `FailedAttachVolume: Multi-Attach error ... already used by pod(s) a3` |
+| A5 Snapshot Retain | ✅ Đạt | Xoá VolumeSnapshot → VolumeSnapshotContent (`Retain`) + image `csi-snap-*` còn; patch `Delete` + xoá content → dọn sạch qua CSI |
+| A6 Raw block | ✅ Đạt | `/dev/xvda` là block device (`brw-rw----`), `dd` 10 MB không lỗi (không phải số đo hiệu năng — chưa `oflag=direct`) |
+| T6.1 randwrite 4k qd32 | ✅ | 3,473 IOPS, lat avg 9.2 ms, p99 25 ms |
+| T6.2 randread 4k qd32 | ⚠️ không hợp lệ | 47.7k IOPS — phóng đại: file chưa ghi kín, ext4 trả 0 cho vùng unwritten (lat 2–20 µs). Chạy lại với job đã prefill |
+| T6.3 randrw 70/30 | ⚠️ một phần | read 4,964 / write 2,132 IOPS; phần read phóng đại cùng lý do T6.2 |
+| T6.4 seqwrite 1M | ✅ | 266 MiB/s (backend ~800 MB/s với replica 3), lat avg 60 ms |
+| T6.5 seqread 1M | ✅ | 503 MiB/s; có thể một phần từ BlueStore cache (file 4 GiB < tổng cache 3 OSD) |
+| T6.6 randwrite 4k qd1 | ✅ | 474 IOPS, lat avg 2.1 ms, p99 5.8 ms |
+| T6.7 fdatasync 4k | ✅ sát ngưỡng | 133 IOPS, sync avg 7.4 ms, p99 19.3 ms (ngưỡng lưu ý 20 ms) |
 | C1 MGR failover | | thời gian chuyển: |
 | C2 MON loss | | |
 | C3 OSD loss | | thời gian degraded: |

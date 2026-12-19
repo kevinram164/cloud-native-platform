@@ -34,6 +34,11 @@ spec:
               fio --version
               COMMON="--directory=/data --size=4G --runtime=60 --time_based --ioengine=libaio --direct=1 --group_reporting --numjobs=1"
               run() { echo "=== $1"; shift; fio --name=t $COMMON "$@" | grep -E "IOPS=|lat \(|clat percentiles|99.00th|bw=|err="; }
+              # Fully write the test file first: ext4 returns zeros for unwritten extents without device I/O,
+              # which inflates random-read results.
+              echo "=== prefill 4G"
+              fio --name=t --directory=/data --size=4G --rw=write --bs=1M --ioengine=libaio --direct=1 --iodepth=16 \
+                | grep -E "bw=|err="
               run "T6.1 randwrite 4k qd32"           --rw=randwrite --bs=4k  --iodepth=32
               run "T6.2 randread 4k qd32"            --rw=randread  --bs=4k  --iodepth=32
               run "T6.3 randrw 70/30 4k qd16"        --rw=randrw --rwmixread=70 --bs=4k --iodepth=16
