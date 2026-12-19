@@ -80,13 +80,7 @@ stable_id() {
       if [[ "$(readlink -f "$link")" == "/dev/$kname" ]]; then best="$link"; break 2; fi
     done
   done
-  if [[ -z "$best" ]]; then
-    for link in /dev/disk/by-path/*; do
-      [[ -e "$link" ]] || continue
-      [[ "$link" == *-part* ]] && continue
-      if [[ "$(readlink -f "$link")" == "/dev/$kname" ]]; then best="$link"; break; fi
-    done
-  fi
+  # by-path is deliberately not accepted: it follows the controller slot, not the disk.
   echo "$best"
 }
 
