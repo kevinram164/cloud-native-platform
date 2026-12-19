@@ -1,0 +1,28 @@
+# Platform Ceph alerts (PrometheusRule npd-ceph-alerts) + ceph-mixin Grafana dashboards, namespace rook-ceph.
+# Manifests: environments/dev-k8s/manifests/rook-ceph/monitoring (kustomize)
+# Needs monitoring.coreos.com CRDs (kube-prometheus-stack) and Ceph metrics (storage-rook-ceph-cluster).
+# Manual sync only.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: storage-rook-ceph-monitoring
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: phase9-gitops
+    app.kubernetes.io/component: storage
+    platform/environment: dev-k8s
+  annotations:
+    argocd.argoproj.io/sync-wave: "15"
+spec:
+  project: storage
+  source:
+    repoURL: https://github.com/kevinram164/cloud-native-platform.git
+    targetRevision: main
+    path: phase9-gitops-platform/environments/dev-k8s/manifests/rook-ceph/monitoring
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: rook-ceph
+  syncPolicy:
+    syncOptions:
+      # Dashboard JSON (up to ~120 KB) in ConfigMaps; avoids the last-applied annotation size limit.
+      - ServerSideApply=true

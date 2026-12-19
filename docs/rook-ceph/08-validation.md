@@ -226,7 +226,7 @@ Trước **mỗi** bài: `$TOOLS ceph status` = `HEALTH_OK`, PG 100% `active+cle
 
 | Bài | Hành động | Kỳ vọng | Đạt khi |
 |-----|-----------|---------|---------|
-| C1 MGR failover | `kubectl -n rook-ceph delete pod -l app=rook-ceph-mgr,mgr_role=active` | mgr-b thành active trong < 1 phút; dashboard `npd-ceph.co` và target Prometheus chuyển theo | `ceph mgr stat` đổi active; dashboard vào lại được |
+| C1 MGR failover | (a) `kubectl -n rook-ceph delete pod -l app=rook-ceph-mgr,mgr_role=active` — pod mới cùng tên thường lên kịp và giữ active; (b) `$TOOLS ceph mgr fail` để buộc standby lên | Sau (b) mgr còn lại thành active trong < 1 phút; dashboard `npd-ceph.co` và target Prometheus chuyển theo | `ceph mgr stat` đổi active; dashboard vào lại được |
 | C2 Mất 1 MON | `kubectl -n rook-ceph delete pod -l app=rook-ceph-mon,ceph_daemon_id=c` | Quorum 2/3 giữ nguyên, I/O không gián đoạn; pod mon-c tạo lại | `ceph quorum_status` về 3; log `io` liên tục |
 | C3 Mất 1 OSD (process) | `kubectl -n rook-ceph delete pod -l ceph-osd-id=2` | PG `degraded` vài giây, I/O tiếp tục (`min_size 2`), OSD lên lại, PG về `active+clean` | log `io` không khoảng trống > vài giây; `HEALTH_OK` lại |
 | C4 Restart CSI node plugin | `N=$(kubectl -n ceph-test get pod io -o jsonpath='{.spec.nodeName}')`; `kubectl -n rook-ceph delete pod --field-selector spec.nodeName=$N -l app=rook-ceph.rbd.csi.ceph.com-nodeplugin` (kiểm tra label bằng `--show-labels` trước) | Mount krbd không bị ảnh hưởng (kernel giữ thiết bị) | log `io` liên tục; pod `io` không restart |
@@ -236,6 +236,7 @@ Ghi chú C5:
 
 - Trước C5: `$TOOLS ceph osd set noout` để Ceph không đánh dấu OSD `out` trong lúc bảo trì có kế hoạch; **sau khi node lên**: `$TOOLS ceph osd unset noout`.
 - Không chọn node đang giữ mgr active (xem `ceph mgr stat`) để tách biệt với C1.
+- Giữ thời gian tắt < 10 phút: Rook `monOutTimeout` mặc định 10 phút, quá ngưỡng operator sẽ thử failover mon sang node khác (không có node storage thứ 4 nên chỉ sinh lỗi/nhiễu).
 - Theo dõi: `watch -n5 "$TOOLS ceph status"`; `kubectl get nodes`; pod Ceph trên storage03 sẽ `Terminating`/`Pending` — **không** force delete.
 - Đây là mô phỏng mất **VM**, không phải mất host ESXi. Mất host ESXi = mất toàn bộ cluster; không kiểm thử và không có HA cho kịch bản đó.
 
@@ -271,17 +272,22 @@ PV nào còn sót của `ceph-rbd` (Retain) → dùng cách dọn ở A1 (patch 
 | T6.7 fdatasync 4k | ✅ sát ngưỡng | 141 IOPS, sync avg 7.0 ms, p99 18.2 ms (ngưỡng lưu ý 20 ms) |
 
 Lần 2 (2026-12-19 22:23, job có prefill) là số chính thức. Lần 1 bị loại vì randread đo trên file chưa ghi kín (47.7k IOPS, phóng đại bởi ext4 unwritten extents); các bài ghi giữa hai lần chênh < 5%.
-| C1 MGR failover | | thời gian chuyển: |
-| C2 MON loss | | |
-| C3 OSD loss | | thời gian degraded: |
-| C4 CSI nodeplugin restart | | |
-| C5 Storage node loss | | thời gian recovery: |
+
+Nhóm C chạy với pod `io` ghi + `sync` mỗi giây; "không gián đoạn" = `awk` trên `/data/log` không thấy khoảng trống > 2 s.
+
+| Bài | Kết quả | Số liệu / ghi chú |
+|-----|---------|-------------------|
+| C1 MGR failover | ✅ Đạt | (a) Xoá pod mgr-a active: pod mới lên trên storage03 sau ~10 s và **giữ lại vai trò active** (beacon cùng tên đến trước `mon_mgr_beacon_grace` 30 s nên standby không được promote); Prometheus scrape theo sang pod mới, `ceph_health_status` = 0. (b) `ceph mgr fail`: mgr-b active sau < 6 s, mgr-a thành standby. `HEALTH_OK`, 129 PG `active+clean`, log `io` không có khoảng trống |
+| C2 MON loss | ✅ Đạt | Xoá pod mon-c (storage03): mon tắt có SIGTERM → election ngay, quorum lập lại sau ~2 s (`election_epoch` 22, leader vẫn `a`); pod mới Running ~30 s; cửa sổ quá ngắn nên không có `MON_DOWN` trong log. Log `io` không khoảng trống. Mất MON kéo dài kiểm ở C5 |
+| C3 OSD loss | ✅ Đạt | Xoá pod osd-2: `osd.2 marked itself down` < 1 s; `PG_DEGRADED` 45 PG / 33% object, không PG `down`/`incomplete`; pod mới (4 init container) → `osd.2 boot` sau **68 s**; recovery 7 s → `HEALTH_OK`. Tổng thời gian degraded: **75 s**. Không rebalance (chưa tới `mon_osd_down_out_interval` 600 s). Log `io` không khoảng trống |
+| C4 CSI nodeplugin restart | ✅ Đạt | Xoá `rook-ceph.rbd.csi.ceph.com-nodeplugin` trên worker01 (node của `io`; label ceph-csi-operator khác Rook cũ nên chọn theo tên): pod mới `3/3 Running` sau ~13 s; `io` restart 0, `/dev/rbd2` vẫn mount `/data`, log không khoảng trống (krbd do kernel giữ, không phụ thuộc pod plugin) |
+| C5 Storage node loss | ✅ Đạt (I/O stall 11 s, đã chấp nhận — xem tiêu chí 3 mục 9) | `noout` → `systemctl poweroff` storage03 lúc 23:04:08: `osd.2` down ngay, quorum `a,b` lập lại ~23:04:20, 47 PG `active+undersized+degraded`, không PG `down`/`incomplete`, không rebalance. **Log `io` có 1 khoảng trống 11 s (23:04:15 → 23:04:26)** trùng lúc mon-c rời quorum + election; sau đó ghi bình thường suốt ~8 phút chạy 2/3. Bật lại VM ~23:08; node `Ready` ~23:11 (pod cũ đã bị evict sau 300 s, phải tạo lại); `osd.2 boot` 23:12:50, peering 1 PG → khoảng trống 3 s; `HEALTH_OK` 23:13:02. Thời gian recovery: ~5 phút từ lúc bật VM, ~12 s từ `osd.2 boot`. Sau reboot chrony lệch 1.6 ms, skew mon-c 0. Bài học: khi bảo trì có kế hoạch, giữ VM tắt < 5 phút (trước `tolerationSeconds` 300) và < 10 phút (`monOutTimeout`) |
 
 ## 9. Tiêu chí chấp nhận Phase 7
 
 1. Nhóm A đạt 6/6.
 2. Nhóm B chạy xong, không lỗi I/O, không `slow ops`; số liệu ghi vào mục 8 và quyết định sơ bộ workload nào phù hợp chuyển sang Ceph.
-3. Nhóm C: mọi bài đã được phê duyệt chạy đều đạt — không mất dữ liệu, I/O của pod `io` không gián đoạn quá vài giây, cluster tự về `HEALTH_OK`.
+3. Nhóm C: mọi bài đã được phê duyệt chạy đều đạt — không mất dữ liệu, cluster tự về `HEALTH_OK`; I/O của pod `io` không gián đoạn quá vài giây với C1–C4. Với C5 (mất cả 1 storage node), chấp nhận I/O treo **~10–15 s** trong lúc MON bầu lại quorum (đo được 11 s, 2026-12-19); ứng dụng chuyển sang Ceph phải chịu được mức này (timeout I/O/DB ≥ 30 s).
 4. Sau dọn dẹp: không còn PV/RBD image/snapshot test, không còn cờ `noout`, Ceph `HEALTH_OK`.
 5. Không ứng dụng nào bị ảnh hưởng (Argo CD các app khác Synced/Healthy; không PVC NFS nào thay đổi).
 

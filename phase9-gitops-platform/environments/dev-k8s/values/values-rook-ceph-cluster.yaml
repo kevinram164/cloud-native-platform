@@ -24,8 +24,27 @@ toolbox:
 monitoring:
   enabled: true
   metricsDisabled: false
-  # Ceph alert rules are enabled in Phase 8, after the cluster has reached HEALTH_OK.
-  createPrometheusRules: false
+  # PrometheusRule "prometheus-ceph-rules" in rook-ceph. Platform-specific Ceph alerts and
+  # dashboards live in manifests/rook-ceph/monitoring (Application storage-rook-ceph-monitoring).
+  createPrometheusRules: true
+  prometheusRuleOverrides:
+    # No "for" upstream: with 3 OSDs a single OSD pod restart (~70 s) is 33% and would page.
+    CephOSDDownHigh:
+      for: 3m
+    # The "nodes" group matches every node in the cluster, not only Ceph hosts, and duplicates
+    # kube-prometheus-stack node alerts. MTU differs per Cilium interface by design.
+    CephNodeRootFilesystemFull:
+      disabled: true
+    CephNodeNetworkPacketDrops:
+      disabled: true
+    CephNodeNetworkPacketErrors:
+      disabled: true
+    CephNodeNetworkBondDegraded:
+      disabled: true
+    CephNodeDiskspaceWarning:
+      disabled: true
+    CephNodeInconsistentMTU:
+      disabled: true
 
 cephClusterMetadata:
   annotations:

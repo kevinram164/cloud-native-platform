@@ -1,0 +1,182 @@
+# Platform-specific Ceph alerts. Upstream Ceph alerts come from the rook-ceph-cluster chart
+# (PrometheusRule prometheus-ceph-rules, monitoring.createPrometheusRules).
+# Thresholds: docs/rook-ceph/09-monitoring.md
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: npd-ceph-alerts
+  namespace: rook-ceph
+  labels:
+    app.kubernetes.io/part-of: npd-monitoring
+spec:
+  groups:
+    - name: ceph.capacity
+      rules:
+        # Ceph itself warns at nearfull 85% (CephOSDNearFull) and blocks writes at full 95%.
+        # 3 hosts with size 3: a lost host cannot be re-replicated elsewhere, so act early.
+        - alert: CephOSDUsageHigh
+          expr: |
+            max by (ceph_daemon) (ceph_osd_stat_bytes_used / ceph_osd_stat_bytes) > 0.70
+          for: 30m
+          labels:
+            severity: warning
+            team: infra
+            namespace: rook-ceph
+            deployment: 'rook-ceph-{{ $labels.ceph_daemon | reReplaceAll "[.]" "-" }}'
+          annotations:
+            summary: "{{ $labels.ceph_daemon }} dùng {{ $value | humanizePercentage }} dung lượng"
+            description: "OSD > 70%. Lên kế hoạch thêm đĩa/node hoặc dọn PV. Ceph cảnh báo nearfull ở 85%, chặn ghi ở 95%."
+
+        - alert: CephOSDUsageCritical
+          expr: |
+            max by (ceph_daemon) (ceph_osd_stat_bytes_used / ceph_osd_stat_bytes) > 0.80
+          for: 10m
+          labels:
+            severity: critical
+            team: infra
+            namespace: rook-ceph
+            deployment: 'rook-ceph-{{ $labels.ceph_daemon | reReplaceAll "[.]" "-" }}'
+          annotations:
+            summary: "{{ $labels.ceph_daemon }} dùng {{ $value | humanizePercentage }} dung lượng"
+            description: "OSD > 80%: còn ~5% trước nearfull. Dừng cấp PVC mới trên ceph-rbd, thêm dung lượng ngay."
+
+    - name: ceph.performance
+      rules:
+        # Phase 7 fio: qd1 write avg 2.15 ms, qd32 p99 24 ms.
+        - alert: CephOSDCommitLatencyHigh
+          expr: |
+            max by (ceph_daemon) (ceph_osd_commit_latency_ms) > 100
+          for: 10m
+          labels:
+            severity: warning
+            team: infra
+            namespace: rook-ceph
+            deployment: 'rook-ceph-{{ $labels.ceph_daemon | reReplaceAll "[.]" "-" }}'
+          annotations:
+            summary: "{{ $labels.ceph_daemon }} commit latency {{ $value }} ms"
+            description: "> 100 ms trong 10m (baseline vài ms). Kiểm tra datastore VMware dùng chung, recovery/scrub, ceph osd perf."
+
+    - name: ceph.scrape
+      rules:
+        # PrometheusJobMissing (Rook) only fires when the job disappears, not when the target is down.
+        - alert: CephMgrMetricsDown
+          expr: |
+            sum(up{namespace="rook-ceph", job="rook-ceph-mgr"}) == 0
+          for: 3m
+          labels:
+            severity: critical
+            team: infra
+            namespace: rook-ceph
+            deployment: rook-ceph-mgr
+          annotations:
+            summary: "Không scrape được Ceph MGR"
+            description: "Mọi alert Ceph dựa trên metric MGR đang mù. Kiểm tra: kubectl -n rook-ceph get pod -l app=rook-ceph-mgr; ceph mgr stat."
+
+    - name: ceph.time
+      rules:
+        # The skew itself is covered by CephMonClockSkew (Ceph, 50 ms). chrony does not use the
+        # kernel PLL, so node_timex_offset_seconds stays 0; the kernel sync flag is what it maintains.
+        - alert: CephHostClockUnsynchronised
+          expr: |
+            min_over_time(node_timex_sync_status[5m]) * on (instance) group_left (nodename)
+              node_uname_info{nodename=~"npd-storage.*"} == 0
+          for: 10m
+          labels:
+            severity: warning
+            team: infra
+            namespace: rook-ceph
+          annotations:
+            summary: "{{ $labels.nodename }} mất đồng bộ giờ"
+            description: "Kernel báo chưa đồng bộ NTP > 15 phút; MON sẽ sớm lệch giờ (MON_CLOCK_SKEW ở 50 ms). Kiểm tra chronyc tracking / chronyc sources."
+
+    - name: ceph.kubernetes
+      rules:
+        - alert: CephPVCPending
+          expr: |
+            kube_persistentvolumeclaim_status_phase{phase="Pending"} == 1
+              and on (namespace, persistentvolumeclaim)
+            kube_persistentvolumeclaim_info{storageclass=~"ceph-rbd.*"}
+          for: 5m
+          labels:
+            severity: warning
+            team: infra
+            namespace: "{{ $labels.namespace }}"
+          annotations:
+            summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} Pending > 5 phút"
+            description: "StorageClass Ceph không cấp được volume. kubectl describe pvc; log ctrlplugin rook-ceph.rbd.csi.ceph.com."
+
+        - alert: CephCSIPluginUnavailable
+          expr: |
+            kube_daemonset_status_number_unavailable{namespace="rook-ceph", daemonset=~".*rbd.csi.ceph.com-nodeplugin"} > 0
+            or
+            kube_deployment_status_replicas_available{namespace="rook-ceph", deployment=~".*rbd.csi.ceph.com-ctrlplugin"} == 0
+          for: 10m
+          labels:
+            severity: warning
+            team: infra
+            namespace: rook-ceph
+            deployment: "{{ with $labels.deployment }}{{ . }}{{ else }}{{ $labels.daemonset }}{{ end }}"
+          annotations:
+            summary: "CSI RBD {{ with $labels.deployment }}{{ . }}{{ else }}{{ $labels.daemonset }}{{ end }} không sẵn sàng"
+            description: "Volume đang mount không bị ảnh hưởng (krbd), nhưng tạo/attach/mount PVC mới sẽ lỗi."
+
+        - alert: CephDaemonOOMKilled
+          expr: |
+            increase(kube_pod_container_status_restarts_total{namespace="rook-ceph"}[15m]) > 0
+              and on (namespace, pod, container)
+            kube_pod_container_status_last_terminated_reason{namespace="rook-ceph", reason="OOMKilled"} == 1
+          labels:
+            severity: warning
+            team: infra
+            namespace: rook-ceph
+            pod: "{{ $labels.pod }}"
+          annotations:
+            summary: "{{ $labels.pod }}/{{ $labels.container }} bị OOMKilled"
+            description: "Daemon Ceph vượt memory limit. Xem docs/rook-ceph/03-resource-sizing.md trước khi tăng limit (osd_memory_target 4 GiB)."
+
+        # Storage nodes are tainted for Ceph; anything else there means the taint was removed or tolerated.
+        - alert: CephStorageNodeForeignPod
+          expr: |
+            kube_pod_info{node=~"npd-storage.*", namespace!="rook-ceph"}
+              unless on (namespace, pod)
+            kube_pod_owner{owner_kind="DaemonSet"}
+          for: 10m
+          labels:
+            severity: warning
+            team: infra
+            namespace: "{{ $labels.namespace }}"
+            pod: "{{ $labels.pod }}"
+          annotations:
+            summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} chạy trên {{ $labels.node }}"
+            description: "Node storage chỉ dành cho Ceph + DaemonSet. Kiểm tra taint storage=ceph:NoSchedule và toleration của workload."
+
+    - name: ceph.nodes
+      rules:
+        - alert: CephStorageNodeMemoryHigh
+          expr: |
+            (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)
+              * on (instance) group_left (nodename) node_uname_info{nodename=~"npd-storage.*"} > 0.85
+          for: 15m
+          labels:
+            severity: warning
+            team: infra
+            namespace: rook-ceph
+          annotations:
+            summary: "{{ $labels.nodename }} dùng {{ $value | humanizePercentage }} RAM"
+            description: "> 85% trong 15m; OSD có thể bị OOM. Kiểm tra osd_memory_target và pod lạ trên node."
+
+        # Rook keeps MON stores under /var/lib/rook on the root filesystem. Ceph raises
+        # MON_DISK_LOW below 30% free and stops the MON below 5%.
+        - alert: CephStorageNodeRootDiskLow
+          expr: |
+            node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}
+              / node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}
+              * on (instance) group_left (nodename) node_uname_info{nodename=~"npd-storage.*"} < 0.35
+          for: 15m
+          labels:
+            severity: warning
+            team: infra
+            namespace: rook-ceph
+          annotations:
+            summary: "{{ $labels.nodename }} còn {{ $value | humanizePercentage }} trống ở /"
+            description: "/var/lib/rook (MON store) nằm trên /. Ceph báo MON_DISK_LOW ở 30%, dừng MON ở 5%. Dọn log/image trước khi chạm 30%."

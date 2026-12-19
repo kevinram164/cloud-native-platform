@@ -325,6 +325,8 @@ Alert (bổ sung PrometheusRule của Rook): health ERR/WARN, OSD down, MON quor
 
 Dashboard Grafana: bộ dashboard chính thức của Ceph (ceph-mixin: cluster, OSD, pool, RBD, CephFS) nạp qua ConfigMap với label sidecar Grafana hiện có.
 
+Triển khai thực tế (Phase 8, chi tiết `09-monitoring.md`): rule chuẩn từ chart Rook (`createPrometheusRules: true`, `CephOSDDownHigh` thêm `for: 3m`, tắt nhóm `nodes`); 11 alert riêng `npd-ceph-alerts` (ngưỡng OSD 70/80%, mất đồng bộ NTP, PVC Pending, CSI, OOM, pod lạ, RAM/disk storage node); 5 dashboard ceph-mixin v20.2.4 (cluster-advanced, OSD ×2, pool ×2 — bỏ host dashboard và RBD/CephFS) qua Application `storage-rook-ceph-monitoring`.
+
 ## 10. GitOps (thiết kế cho Phase 9)
 
 ```text

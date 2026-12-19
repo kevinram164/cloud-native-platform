@@ -1,0 +1,34 @@
+# Ceph monitoring (Application storage-rook-ceph-monitoring, project storage).
+# Dashboards: ceph-mixin from ceph/ceph tag v20.2.4 (monitoring/ceph-mixin/dashboards_out), unmodified.
+# Update them together with cephImage.tag. Host dashboards are left out: they join on the
+# node-exporter instance label, which is IP:port here, not the Ceph hostname.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rook-ceph
+
+resources:
+  - rules-ceph-platform.yaml
+
+generatorOptions:
+  disableNameSuffixHash: true
+
+configMapGenerator:
+  - name: dashboard-ceph-cluster-advanced
+    files: [dashboards/ceph-cluster-advanced.json]
+    options: &dashboard
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Ceph
+  - name: dashboard-ceph-osds-overview
+    files: [dashboards/ceph-osds-overview.json]
+    options: *dashboard
+  - name: dashboard-ceph-osd-device-details
+    files: [dashboards/ceph-osd-device-details.json]
+    options: *dashboard
+  - name: dashboard-ceph-pool-overview
+    files: [dashboards/ceph-pool-overview.json]
+    options: *dashboard
+  - name: dashboard-ceph-pool-detail
+    files: [dashboards/ceph-pool-detail.json]
+    options: *dashboard
