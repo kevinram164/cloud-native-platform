@@ -38,6 +38,15 @@
   # The package is not really installed in check mode, so dpkg cannot hold it.
   ignore_errors: "{{ ansible_check_mode }}"
 
+# Ubuntu's containerd package does not ship /etc/containerd.
+- name: Create /etc/containerd
+  ansible.builtin.file:
+    path: /etc/containerd
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Check for reference containerd config
   ansible.builtin.stat:
     path: "{{ containerd_reference_config }}"
@@ -58,12 +67,6 @@
 - name: Generate default containerd config (no reference file)
   when: not containerd_ref_cfg.stat.exists
   block:
-    - name: Create /etc/containerd
-      ansible.builtin.file:
-        path: /etc/containerd
-        state: directory
-        mode: "0755"
-
     - name: Render default config
       ansible.builtin.shell: containerd config default > /etc/containerd/config.toml
       args:
