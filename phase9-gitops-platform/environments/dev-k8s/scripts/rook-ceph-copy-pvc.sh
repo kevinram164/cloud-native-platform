@@ -4,20 +4,23 @@
 #
 #   bash rook-ceph-copy-pvc.sh <namespace> <source-pvc> <target-pvc>            # checks + print Job (default)
 #   bash rook-ceph-copy-pvc.sh <namespace> <source-pvc> <target-pvc> --apply    # create Job, wait, print log
+#   ... --clean-target   empty the target PVC before copying (re-copy after the source changed)
 #
 # Refuses to run while any pod still mounts either PVC: stop the workload first.
-# The source is mounted read-only. Nothing is deleted; the Job is kept for its log.
+# The source is mounted read-only and never modified. The Job is kept for its log.
 set -euo pipefail
 
-usage() { sed -n '2,8p' "$0"; exit 1; }
+usage() { sed -n '2,10p' "$0"; exit 1; }
 [[ $# -ge 3 ]] || usage
 NS=$1 SRC=$2 DST=$3
 shift 3
 APPLY=false
+CLEAN=false
 TIMEOUT=7200
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --apply) APPLY=true ;;
+    --clean-target) CLEAN=true ;;
     --timeout) TIMEOUT="$2"; shift ;;
     *) usage ;;
   esac
@@ -60,7 +63,12 @@ avail=$(df -k /dst | awk 'NR==2 {print $4}')
 echo "source: $(count /src) entries, ${need} KiB; target free: ${avail} KiB"
 [ "$need" -lt "$avail" ] || { echo "FAIL: target too small"; exit 1; }
 extra=$(find /dst -mindepth 1 -maxdepth 1 ! -name lost+found | wc -l)
-[ "$extra" -eq 0 ] || echo "WARN: target not empty ($extra top-level entries), files will be overwritten"
+if [ "$extra" -gt 0 ] && [ "$CLEAN_TARGET" = true ]; then
+  echo "cleaning target: removing $extra top-level entries"
+  find /dst -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf {} +
+elif [ "$extra" -gt 0 ]; then
+  echo "WARN: target not empty ($extra top-level entries), files will be overwritten"
+fi
 start=$(date +%s)
 cp -a /src/. /dst/
 echo "copied in $(( $(date +%s) - start ))s"
@@ -72,13 +80,19 @@ if ! md5sum -c /tmp/src.md5 > /tmp/check.txt 2>&1; then
   exit 1
 fi
 echo "files verified: $(wc -l < /tmp/src.md5)"
-echo "entries: source $(count /src), target $(count /dst)"
+n_src=$(count /src) n_dst=$(count /dst)
+echo "entries: source $n_src, target $n_dst"
 echo "root owner/mode: source $(stat -c '%u:%g %a' /src), target $(stat -c '%u:%g %a' /dst)"
+if [ "$n_src" -ne "$n_dst" ]; then
+  echo "target has entries the source does not (stale copy?): re-run with --clean-target"
+  echo VERIFY_FAILED
+  exit 1
+fi
 echo VERIFY_OK
 EOF
 
 MANIFEST=$(jq -n --arg ns "$NS" --arg job "$JOB" --arg src "$SRC" --arg dst "$DST" \
-  --arg image "$IMAGE" --arg script "$COPY_SCRIPT" '{
+  --arg image "$IMAGE" --arg script "$COPY_SCRIPT" --arg clean "$CLEAN" '{
   apiVersion: "batch/v1", kind: "Job",
   metadata: {name: $job, namespace: $ns,
     labels: {"npd.io/migration": "nfs-to-ceph"},
@@ -90,6 +104,7 @@ MANIFEST=$(jq -n --arg ns "$NS" --arg job "$JOB" --arg src "$SRC" --arg dst "$DS
       automountServiceAccountToken: false,
       securityContext: {runAsUser: 0, runAsGroup: 0, seccompProfile: {type: "RuntimeDefault"}},
       containers: [{name: "copy", image: $image, command: ["/bin/sh", "-c", $script],
+        env: [{name: "CLEAN_TARGET", value: $clean}],
         securityContext: {allowPrivilegeEscalation: false},
         resources: {requests: {cpu: "100m", memory: "64Mi"}, limits: {memory: "512Mi"}},
         volumeMounts: [{name: "src", mountPath: "/src", readOnly: true}, {name: "dst", mountPath: "/dst"}]}],
@@ -97,6 +112,7 @@ MANIFEST=$(jq -n --arg ns "$NS" --arg job "$JOB" --arg src "$SRC" --arg dst "$DS
                 {name: "dst", persistentVolumeClaim: {claimName: $dst}}]}}}}')
 
 echo "Checks OK: $NS/$SRC ($src_sc) -> $NS/$DST ($dst_sc), no pod mounts either PVC."
+! $CLEAN || echo "--clean-target: the Job empties $NS/$DST before copying."
 if ! $APPLY; then
   echo "Job that --apply would create:"
   echo "$MANIFEST" | kubectl create --dry-run=client -o yaml -f -
