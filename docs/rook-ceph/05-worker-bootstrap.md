@@ -43,7 +43,7 @@ Không playbook nào chạy `wipefs -a`, `sgdisk --zap-all`, `dd`, `mkfs`, `pvcr
 
 ### 3.2 Máy điều khiển Ansible
 
-Máy Windows hiện tại **không có** Ansible/WSL. Cần một máy Linux (ví dụ `npd-master` hoặc một VM quản trị) có:
+Máy điều khiển: **`F5-LB` (10.100.1.100)**, user `sysadmin`, SSH key tới 3 storage VM, `npd-master`, `npd-worker01`. Máy Windows không có Ansible/WSL. Cài đặt:
 
 ```bash
 python3 -m pip install --user "ansible-core>=2.16,<2.19"
@@ -57,6 +57,23 @@ SSH key tới 3 storage VM, `npd-master` (cần `sudo` để đọc `/etc/kubern
 
 `inventories/storage/hosts.yml` (copy từ `hosts.yml.example`): IP 3 VM, SSH user.
 `inventories/storage/group_vars/all.yml`: `k8s_package_version`, `containerd_package`, `containerd_package_version` (lấy từ bước 4.1), `dns_servers`, `ntp_servers`, `extra_hosts_entries` (nếu `npd-harbor.co` được phân giải qua `/etc/hosts`).
+
+### 3.4 VM clone từ template: sinh lại danh tính máy
+
+VM clone giữ nguyên `/etc/machine-id` và SSH host key của template. Kubelet báo `machine-id` lên Kubernetes (`nodeInfo.machineID`); trùng giữa các node gây lỗi nhận diện node, journald và DHCP. `preflight.yml` sẽ **dừng** nếu `machine-id`/`product_uuid` của storage node trùng nhau hoặc trùng node hiện có, và cảnh báo nếu SSH host key trùng.
+
+Cách sửa — **chỉ chạy trên VM storage mới**, không chạy trên node đang có:
+
+```bash
+sudo rm -f /etc/machine-id /var/lib/dbus/machine-id
+sudo systemd-machine-id-setup
+sudo ln -sf /etc/machine-id /var/lib/dbus/machine-id
+sudo rm -f /etc/ssh/ssh_host_*
+sudo dpkg-reconfigure openssh-server
+sudo reboot
+```
+
+Sau đó trên máy Ansible xoá host key cũ: `ssh-keygen -R 10.100.1.13X; ssh-keygen -R npd-storage0X`, rồi SSH lại để chấp nhận key mới.
 
 ## 4. Quy trình (mỗi bước cần phê duyệt trước khi chạy)
 

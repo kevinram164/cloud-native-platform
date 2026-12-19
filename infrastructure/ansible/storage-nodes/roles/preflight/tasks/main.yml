@@ -51,6 +51,57 @@
   changed_when: false
   check_mode: false
 
+# Cloned VMs keep the template's machine-id / SSH host keys; kubelet reports machine-id
+# as nodeInfo.machineID and duplicates break node identity, journald and DHCP.
+- name: Read machine identity of every storage node
+  ansible.builtin.shell: |
+    set -o pipefail
+    echo "machine_id=$(cat /etc/machine-id)"
+    echo "product_uuid=$(tr 'A-F' 'a-f' < /sys/class/dmi/id/product_uuid)"
+    echo "ssh_ed25519=$(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')"
+  args:
+    executable: /bin/bash
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['storage_nodes'] }}"
+  register: preflight_ids
+  changed_when: false
+  check_mode: false
+  run_once: true
+
+- name: Read machine identity of existing cluster nodes
+  ansible.builtin.command: >-
+    kubectl --kubeconfig {{ admin_kubeconfig }} get nodes --no-headers
+    -o custom-columns=NAME:.metadata.name,MID:.status.nodeInfo.machineID,UUID:.status.nodeInfo.systemUUID
+  delegate_to: "{{ control_plane_host }}"
+  register: preflight_cluster_ids
+  changed_when: false
+  check_mode: false
+  run_once: true
+
+- name: Assert machine-id and product_uuid are unique
+  vars:
+    storage_ids: >-
+      {{ preflight_ids.results | map(attribute='stdout')
+         | map('regex_findall', '(?m)^(?:machine_id|product_uuid)=(\S+)$') | flatten | map('lower') | list }}
+    cluster_ids: >-
+      {{ preflight_cluster_ids.stdout | regex_findall('(?m)^(?!npd-storage)\S+\s+(\S+)\s+(\S+)\s*$')
+         | flatten | map('lower') | list }}
+    ssh_keys: >-
+      {{ preflight_ids.results | map(attribute='stdout')
+         | map('regex_findall', '(?m)^ssh_ed25519=(\S+)$') | flatten }}
+  ansible.builtin.assert:
+    that:
+      - storage_ids | length == storage_ids | unique | length
+      - storage_ids | intersect(cluster_ids) | length == 0
+    fail_msg: >-
+      Duplicate machine identity (cloned VM). Storage: {{ preflight_ids.results | map(attribute='stdout') | list }}.
+      Duplicates with existing nodes: {{ storage_ids | intersect(cluster_ids) }}.
+      Regenerate /etc/machine-id on the storage VM (docs/rook-ceph/05-worker-bootstrap.md section 3.4).
+    success_msg: >-
+      machine-id/product_uuid unique.
+      {{ 'WARNING: storage nodes share SSH host keys' if ssh_keys | length != ssh_keys | unique | length else 'SSH host keys unique' }}
+  run_once: true
+
 - name: Check this host is not already a cluster member
   ansible.builtin.stat:
     path: /etc/kubernetes/kubelet.conf
