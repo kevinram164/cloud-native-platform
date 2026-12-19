@@ -406,5 +406,8 @@ Lưu ý: root `argocd/app-of-apps.yaml` include `*-app-of-apps.yaml` — hiện 
 | 2026-12-19 | Mạng Ceph: **host network** | Không đổi được sau khi tạo cụm; firewall host làm ở Phase 5 |
 | 2026-12-19 | **Hoãn CephFS** (chỉ RBD giai đoạn đầu) | Không chạy MDS → tiết kiệm ~0.5–1 GiB RAM trên 2 node |
 | 2026-12-19 | Duyệt code Ansible Phase 3; chờ VM và thông tin IP/DNS/NTP để chạy discover + preflight | Chưa chạy lên máy nào |
+| 2026-12-19 | VM `npd-storage01..03` = 10.100.1.131–133; máy Ansible = F5-LB 10.100.1.100 | `discover-reference.yml` chạy OK |
+| 2026-12-19 | **[XM]** containerd trên node hiện có = gói Ubuntu `containerd 2.2.1-0ubuntu1~24.04.3` (không hold), K8s `1.34.12-1.1` (hold), `LimitNOFILE=524288`; tên node phân giải qua `/etc/hosts` | Đã điền `group_vars/all.yml`; storage node sẽ hold cả containerd |
+| 2026-12-19 | **[XM]** `machine-id`/`product_uuid` của 5 máy đã kiểm đều khác nhau; **SSH host key ED25519 giống nhau trên mọi máy** (clone template) | Rủi ro bảo mật (không phân biệt được máy thật khi SSH) trên node hiện có — ghi nhận, không sửa trong dự án này |
 
 Các mục 13.1, 13.5, 13.6, 13.8, 13.9, 13.10 vẫn đang chờ thông tin.

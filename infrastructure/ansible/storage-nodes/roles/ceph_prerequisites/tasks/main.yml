@@ -31,7 +31,7 @@
 
 - name: Warn when containerd LimitNOFILE is low
   ansible.builtin.debug:
-    msg: "containerd LimitNOFILE={{ ceph_prereq_nofile.stdout }}; expected infinity or >= 1048576."
+    msg: "containerd LimitNOFILE={{ ceph_prereq_nofile.stdout }}; existing nodes use 524288."
   when:
     - ceph_prereq_nofile.stdout != 'infinity'
-    - ceph_prereq_nofile.stdout | int < 1048576
+    - ceph_prereq_nofile.stdout | int < 524288
