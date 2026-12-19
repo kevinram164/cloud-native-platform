@@ -424,6 +424,8 @@ Lưu ý: root `argocd/app-of-apps.yaml` include `*-app-of-apps.yaml` — hiện 
 | 2026-12-19 | **[XM]** Cụm **chưa có** CRD `snapshot.storage.k8s.io` và snapshot-controller | Phase 6 cài external-snapshotter trước VolumeSnapshotClass |
 | 2026-12-19 | Sizing tính lại cho 16 GB: OSD 4/6 GiB, MON 1/2 GiB, MGR 0.5/1.5 GiB, logCollector tắt; request node nặng nhất (gồm Instana) ~6.6 GiB / 2.49 vCPU; tổng limit ~12.0 < 14.9 GiB | `03-resource-sizing.md` thay bản 8 GB |
 | 2026-12-19 | **Phase 4 phê duyệt.** Instana agent **chạy trên storage node** (phương án B, overlay `agent.pod.tolerations`, chưa áp) | `04-node-scheduling.md` mục 7 |
+| 2026-12-19 | **[XM]** Instana: `helm upgrade` revision 6 (toleration `dedicated=storage`), DaemonSet 7/7, 1 agent/storage node; rollback = revision 5 | Bước 6 runbook Phase 5 hoàn tất (làm trước Ceph) |
+| 2026-12-19 | **[XM]** Gate Phase 5: G2 `validate-storage.yml` pass (đĩa OSD vẫn sạch); G3 `audit-firewall --tags pre`: ufw inactive, iptables INPUT/FORWARD ACCEPT, 0 listener port Ceph trên 3 node; G4 chỉ pod DaemonSet; G5 3 storage node Ready sau reboot (tắt Memory Hot Plug), không cordon; G6 file Phase 5 có trên `origin/main` | Sẵn sàng bước 0 |
 | 2026-12-19 | Phase 5 chuẩn bị: values 3 chart, AppProject `storage`, 4 Application sync thủ công, pool manifest, `audit-firewall.yml`; render + dry-run OK, chart mặc định `rook-ceph-cluster` sẽ tạo **default StorageClass** `ceph-block` — đã ghi đè `cephBlockPools: []` | `06-rook-ceph-deployment.md`; chưa cài |
 
 Các mục 13.1, 13.5, 13.6, 13.8, 13.9, 13.10 vẫn đang chờ thông tin.
