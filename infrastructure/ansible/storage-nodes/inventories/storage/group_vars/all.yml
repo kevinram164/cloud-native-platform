@@ -76,3 +76,9 @@ min_vcpus: 4
 min_memory_mb: 7500
 ceph_osd_expected_size_gb: 150
 ceph_osd_size_tolerance_gb: 5
+
+# false: Phase 3 acceptance, the OSD disk must still be blank.
+# true: after Rook created the OSDs (Phase 5), the disk must carry BlueStore and
+# Rook pods are expected on storage nodes.
+ceph_osd_provisioned: true
+ceph_namespace: rook-ceph

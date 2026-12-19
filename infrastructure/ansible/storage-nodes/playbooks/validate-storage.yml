@@ -63,6 +63,22 @@
       register: validate_disks
       changed_when: false
       check_mode: false
+      when: not ceph_osd_provisioned | bool
+
+    - name: Ceph data disk carries the OSD (read-only)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        dev=$(readlink -f {{ ceph_osd_device | quote }})
+        type=$(blkid -p -o value -s TYPE "$dev" 2>/dev/null || true)
+        lvm=$(lsblk -nr -o NAME,TYPE "$dev" | awk '$2 == "lvm" && $1 ~ /^ceph--/ {print $1}')
+        echo "device=$dev type=${type:-none} ceph_lv=${lvm:-none}"
+        [ "$type" = ceph_bluestore ] || [ -n "$lvm" ]
+      args:
+        executable: /bin/bash
+      register: validate_osd_disk
+      changed_when: false
+      check_mode: false
+      when: ceph_osd_provisioned | bool
 
 - name: Validate storage nodes from the control plane (read-only kubectl)
   hosts: storage_nodes
@@ -116,7 +132,7 @@
       changed_when: false
       check_mode: false
 
-    - name: Only DaemonSet pods run on the storage node (no application pods)
+    - name: Only DaemonSet and Ceph pods run on the storage node (no application pods)
       ansible.builtin.command: >-
         kubectl --kubeconfig {{ admin_kubeconfig }} get pods -A
         --field-selector spec.nodeName={{ inventory_hostname }} -o json
@@ -127,7 +143,10 @@
 
     - name: Report non-DaemonSet pods
       vars:
-        pods: "{{ (validate_pods.stdout | from_json)['items'] }}"
+        all_pods: "{{ (validate_pods.stdout | from_json)['items'] }}"
+        pods: >-
+          {{ all_pods | rejectattr('metadata.namespace', 'equalto', ceph_namespace) | list
+             if ceph_osd_provisioned | bool else all_pods }}
         non_ds: >-
           {{ pods | rejectattr('metadata.ownerReferences', 'undefined')
                   | selectattr('metadata.ownerReferences.0.kind', 'ne', 'DaemonSet')
@@ -137,4 +156,4 @@
       ansible.builtin.assert:
         that: non_ds | length == 0
         fail_msg: "Unexpected non-DaemonSet pods on {{ inventory_hostname }}: {{ non_ds }}"
-        success_msg: "{{ pods | length }} pods, all from DaemonSets"
+        success_msg: "{{ all_pods | length - pods | length }} Ceph pods, {{ pods | length }} DaemonSet pods, no application pods"
