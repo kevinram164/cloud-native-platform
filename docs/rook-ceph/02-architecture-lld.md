@@ -216,13 +216,13 @@ spec:
     nodes:
       - name: npd-storage01
         devices:
-          - name: "/dev/disk/by-id/<verified-id-npd-storage01>"
+          - name: "/dev/disk/by-id/wwn-0x6000c298e4bd9bf121cea19e811a10df"
       - name: npd-storage02
         devices:
-          - name: "/dev/disk/by-id/<verified-id-npd-storage02>"
+          - name: "/dev/disk/by-id/wwn-0x6000c29a4fca010bcc1d5d846b91fcd9"
       - name: npd-storage03
         devices:
-          - name: "/dev/disk/by-id/<verified-id-npd-storage03>"
+          - name: "/dev/disk/by-id/wwn-0x6000c29ba4d58a9ab77af8451094de65"
 ```
 
 Cú pháp `devices[].name` nhận đường dẫn udev đầy đủ như `/dev/disk/by-id/...` đã được xác minh trong tài liệu CRD Rook v1.21. `deviceClass` để Ceph tự nhận (VMDK thường báo `ROTA=1` → `hdd`); chỉ đặt `deviceClass: ssd` tường minh khi `esxcli` xác nhận datastore là SSD, vì device class ảnh hưởng tham số BlueStore/mClock.

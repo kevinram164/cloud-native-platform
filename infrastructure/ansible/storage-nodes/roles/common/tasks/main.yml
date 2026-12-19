@@ -112,3 +112,5 @@
     sysctl_file: /etc/sysctl.d/99-npd-storage.conf
     reload: true
   loop: "{{ common_sysctls | dict2items }}"
+  # bridge-nf keys only exist after br_netfilter is loaded, which check mode skips.
+  ignore_errors: "{{ ansible_check_mode }}"

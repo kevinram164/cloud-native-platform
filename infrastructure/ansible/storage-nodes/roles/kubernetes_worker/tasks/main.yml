@@ -28,6 +28,8 @@
     state: present
     update_cache: true
     allow_downgrade: false
+  # In check mode the pkgs.k8s.io source is not really added, so the packages cannot resolve.
+  ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Hold Kubernetes packages
   ansible.builtin.dpkg_selections:
@@ -39,6 +41,7 @@
   ansible.builtin.service:
     name: kubelet
     enabled: true
+  ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Verify kubeadm version
   ansible.builtin.command: kubeadm version -o short

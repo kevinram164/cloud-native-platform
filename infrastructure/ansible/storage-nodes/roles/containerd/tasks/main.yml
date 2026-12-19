@@ -28,6 +28,8 @@
     state: present
     update_cache: true
     allow_downgrade: false
+  # Check mode does not refresh the apt cache; a stale cache may not list this version yet.
+  ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Hold containerd package
   ansible.builtin.dpkg_selections:
@@ -112,6 +114,7 @@
     name: containerd
     state: started
     enabled: true
+  ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Flush handlers so containerd runs with the final config before kubelet
   ansible.builtin.meta: flush_handlers
