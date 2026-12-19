@@ -1,0 +1,114 @@
+---
+- name: Set hostname
+  ansible.builtin.hostname:
+    name: "{{ inventory_hostname }}"
+    use: systemd
+
+- name: Keep hostname across cloud-init runs
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/99-preserve-hostname.cfg
+    content: "preserve_hostname: true\n"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Map hostname to loopback
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.1\s'
+    line: "127.0.1.1 {{ inventory_hostname }}"
+
+- name: Add static host entries
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^{{ item.ip | regex_escape }}\s'
+    line: "{{ item.ip }} {{ item.names | join(' ') }}"
+  loop: "{{ extra_hosts_entries }}"
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name:
+      - apt-transport-https
+      - ca-certificates
+      - chrony
+      - conntrack
+      - curl
+      - gpg
+      - jq
+      - open-vm-tools
+      - socat
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Configure DNS (systemd-resolved drop-in)
+  when: dns_servers | length > 0
+  block:
+    - name: Create resolved drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/resolved.conf.d
+        state: directory
+        mode: "0755"
+
+    - name: Write resolved drop-in
+      ansible.builtin.copy:
+        dest: /etc/systemd/resolved.conf.d/90-npd-storage.conf
+        content: |
+          [Resolve]
+          DNS={{ dns_servers | join(' ') }}
+          {% if dns_search_domains | length > 0 %}
+          Domains={{ dns_search_domains | join(' ') }}
+          {% endif %}
+        mode: "0644"
+      notify: Restart systemd-resolved
+
+- name: Configure chrony servers
+  when: ntp_servers | length > 0
+  ansible.builtin.copy:
+    dest: /etc/chrony/sources.d/npd-storage.sources
+    content: |
+      {% for s in ntp_servers %}
+      server {{ s }} iburst
+      {% endfor %}
+    mode: "0644"
+  notify: Reload chrony sources
+
+- name: Enable chrony
+  ansible.builtin.service:
+    name: chrony
+    state: started
+    enabled: true
+
+- name: Disable active swap
+  ansible.builtin.command: swapoff -a
+  when: ansible_swaptotal_mb | int > 0
+
+- name: Comment out swap entries in fstab
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([^#\s]\S*\s+\S+\s+swap\s.*)$'
+    replace: '# \1'
+
+- name: Persist kernel modules
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/npd-storage.conf
+    content: |
+      overlay
+      br_netfilter
+      rbd
+      ceph
+    mode: "0644"
+
+- name: Load kernel modules
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+  loop: [overlay, br_netfilter, rbd, ceph]
+
+- name: Kubernetes networking sysctls
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/99-npd-storage.conf
+    reload: true
+  loop: "{{ common_sysctls | dict2items }}"

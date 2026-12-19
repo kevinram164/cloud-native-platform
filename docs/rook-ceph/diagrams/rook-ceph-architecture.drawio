@@ -1,0 +1,138 @@
+<mxfile host="app.diagrams.net" type="device">
+  <diagram id="before" name="Before">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="900" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="esxi" value="ESXi 8.0.2 — 10.100.1.11 (1 physical host, 1 physical NIC)" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=10;fillColor=#f5f5f5;strokeColor=#666666;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="40" width="1300" height="800" as="geometry" />
+        </mxCell>
+        <mxCell id="k8s" value="kubeadm cluster npd-k8s — K8s v1.34.12, Cilium 1.16.0 (VXLAN), kube-proxy" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="70" y="90" width="900" height="420" as="geometry" />
+        </mxCell>
+        <mxCell id="master" value="npd-master&lt;br&gt;10.100.1.110&lt;br&gt;control-plane (taint)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="100" y="140" width="160" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="route" value="npd-route&lt;br&gt;10.100.1.46&lt;br&gt;HAProxy ingress (taint ingress=only)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="290" y="140" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="w1" value="npd-worker01&lt;br&gt;6 vCPU / 16 GB" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="100" y="260" width="150" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="w2" value="npd-worker02&lt;br&gt;workertype=monitor" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="270" y="260" width="150" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="w3" value="npd-worker03" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="440" y="260" width="150" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="w4" value="npd-worker04" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="610" y="260" width="150" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="w5" value="npd-worker05&lt;br&gt;AI (taint workload=ai)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="780" y="260" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="csinfs" value="csi-driver-nfs 4.11.0 — StorageClass nfs-csi (default, Retain)&lt;br&gt;21 PVC RWO, 470 GiB provisioned" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="100" y="390" width="840" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="nfs" value="NFS server 10.100.1.180&lt;br&gt;/shares/registry&lt;br&gt;255 / 390 GiB used&lt;br&gt;(single point of failure)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="350" width="220" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" style="endArrow=classic;html=1;strokeWidth=2;" edge="1" parent="1" source="csinfs" target="nfs">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ds" value="Datastores (VMFS 6): datastore1 617 GB · datastore2 745 GB · datastore3 745 GB · datastore4 953.75 GB&lt;br&gt;Physical disk / RAID mapping: NOT VERIFIED" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="70" y="600" width="1190" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="other" value="Other VMs (13 VMs total on host)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="140" width="220" height="60" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="after" name="After">
+    <mxGraphModel dx="1400" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="esxi" value="ESXi 8.0.2 — 10.100.1.11 (1 physical host, 1 physical NIC) — NO physical HA" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=10;fillColor=#f5f5f5;strokeColor=#666666;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="40" width="1300" height="920" as="geometry" />
+        </mxCell>
+        <mxCell id="k8s" value="kubeadm cluster npd-k8s" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="70" y="90" width="940" height="640" as="geometry" />
+        </mxCell>
+        <mxCell id="app" value="Application nodes (unchanged): npd-master, npd-route, npd-worker01..05" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=10;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="100" y="130" width="880" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="op" value="rook-ceph-operator&lt;br&gt;ceph-csi-operator" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="120" y="170" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="ctrl" value="RBD / CephFS CSI controllers&lt;br&gt;(2 replicas each)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="300" y="170" width="180" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="tools" value="toolbox · snapshot-controller" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="500" y="170" width="180" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="apps" value="Workloads using ceph-rbd (RWO) / ceph-filesystem (RWX)&lt;br&gt;+ CSI node plugins (DaemonSet)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="120" y="250" width="560" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="mon" value="Prometheus / Grafana (existing)&lt;br&gt;ServiceMonitor + PrometheusRule" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="720" y="170" width="230" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="sto" value="Storage nodes — label storage=ceph, taint dedicated=storage:NoSchedule — Ceph host network (msgr2 :3300, OSD :6800-7300)" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=10;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="100" y="380" width="880" height="320" as="geometry" />
+        </mxCell>
+        <mxCell id="s1" value="&lt;b&gt;npd-storage01&lt;/b&gt;&lt;br&gt;4 vCPU / 8 GB&lt;br&gt;MON · MGR · OSD.0&lt;br&gt;OS 40 GB + data 150 GB" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="130" y="430" width="250" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="s2" value="&lt;b&gt;npd-storage02&lt;/b&gt;&lt;br&gt;4 vCPU / 8 GB&lt;br&gt;MON · MGR · MDS · OSD.1&lt;br&gt;OS 40 GB + data 150 GB" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="415" y="430" width="250" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="s3" value="&lt;b&gt;npd-storage03&lt;/b&gt;&lt;br&gt;4 vCPU / 8 GB&lt;br&gt;MON · MDS · OSD.2&lt;br&gt;OS 40 GB + data 150 GB" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="700" y="430" width="250" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="pools" value="Pools: ceph-rbd-pool (size 3 / min_size 2, failureDomain host) · cephfs-metadata · cephfs-data0 · .mgr&lt;br&gt;Raw 450 GB → usable ~150 GB → operate ≤ 105 GB" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="130" y="590" width="820" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="r1" style="endArrow=classic;startArrow=classic;html=1;dashed=1;" edge="1" parent="1" source="s1" target="s2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="r2" style="endArrow=classic;startArrow=classic;html=1;dashed=1;" edge="1" parent="1" source="s2" target="s3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="io" value="RBD / CephFS I/O" style="endArrow=classic;html=1;strokeWidth=2;" edge="1" parent="1" source="apps" target="sto">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="nfs" value="NFS server 10.100.1.180&lt;br&gt;nfs-csi stays DEFAULT&lt;br&gt;non-migrated workloads&lt;br&gt;(MinIO, ES, Kafka, registry…)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="1060" y="150" width="240" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="nfsio" style="endArrow=classic;html=1;dashed=1;" edge="1" parent="1" source="app" target="nfs">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ds1" value="datastore1&lt;br&gt;storage01 disks&lt;br&gt;149 GB free (24%)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="130" y="800" width="250" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="ds3" value="datastore3&lt;br&gt;storage02 disks&lt;br&gt;286 GB free (38%)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="415" y="800" width="250" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="ds4" value="datastore4&lt;br&gt;storage03 disks&lt;br&gt;208 GB free (22%)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="700" y="800" width="250" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="ds2" value="datastore2&lt;br&gt;NOT USED (12.8% free)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="1060" y="800" width="240" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="warn" value="Physical disk/RAID mapping of datastores NOT verified — datastores may share hardware" style="text;html=1;align=left;fontColor=#b85450;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="130" y="880" width="820" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="l1" style="endArrow=none;html=1;dashed=1;" edge="1" parent="1" source="s1" target="ds1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="l2" style="endArrow=none;html=1;dashed=1;" edge="1" parent="1" source="s2" target="ds3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="l3" style="endArrow=none;html=1;dashed=1;" edge="1" parent="1" source="s3" target="ds4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

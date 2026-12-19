@@ -1,0 +1,110 @@
+---
+- name: Check whether this host already joined
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: join_kubelet_conf
+
+- name: Report what check mode would do
+  ansible.builtin.debug:
+    msg: "check mode: {{ inventory_hostname }} would be joined with taint {{ storage_node_taint }} and labels {{ storage_node_labels }}"
+  when:
+    - ansible_check_mode
+    - not join_kubelet_conf.stat.exists
+
+- name: Join the cluster
+  when:
+    - not join_kubelet_conf.stat.exists
+    - not ansible_check_mode
+  block:
+    - name: Create a short-lived bootstrap token on the control plane
+      ansible.builtin.command: >-
+        kubeadm token create --ttl {{ join_token_ttl }}
+        --description "join {{ inventory_hostname }}" --print-join-command
+      delegate_to: "{{ control_plane_host }}"
+      register: join_command
+      changed_when: true
+      no_log: true
+
+    - name: Parse join parameters
+      ansible.builtin.set_fact:
+        join_api_endpoint: "{{ join_command.stdout | regex_search('kubeadm join (\\S+)', '\\1') | first }}"
+        join_token: "{{ join_command.stdout | regex_search('--token (\\S+)', '\\1') | first }}"
+        join_ca_hash: "{{ join_command.stdout | regex_search('--discovery-token-ca-cert-hash (\\S+)', '\\1') | first }}"
+      no_log: true
+
+    - name: Create kubeadm patches directory
+      ansible.builtin.file:
+        path: /etc/kubernetes/patches
+        state: directory
+        mode: "0755"
+
+    - name: Write kubelet reservation patch
+      ansible.builtin.template:
+        src: kubeletconfiguration+strategic.yaml.j2
+        dest: /etc/kubernetes/patches/kubeletconfiguration+strategic.yaml
+        mode: "0644"
+
+    - name: Write JoinConfiguration (contains token, root-only, removed after join)
+      ansible.builtin.template:
+        src: join-configuration.yaml.j2
+        dest: /etc/kubernetes/kubeadm-join.yaml
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Run kubeadm join
+      ansible.builtin.command: kubeadm join --config /etc/kubernetes/kubeadm-join.yaml
+      args:
+        creates: /etc/kubernetes/kubelet.conf
+      register: join_result
+      no_log: true
+
+  rescue:
+    - name: Report join failure without leaking the token
+      ansible.builtin.fail:
+        msg: >-
+          kubeadm join failed on {{ inventory_hostname }} (rc={{ join_result.rc | default('n/a') }}).
+          Inspect 'journalctl -u kubelet' on the node. Do NOT run kubeadm reset on existing nodes.
+
+  always:
+    - name: Remove JoinConfiguration
+      ansible.builtin.file:
+        path: /etc/kubernetes/kubeadm-join.yaml
+        state: absent
+
+    - name: Revoke the bootstrap token
+      ansible.builtin.command: "kubeadm token delete {{ join_token.split('.') | first }}"
+      delegate_to: "{{ control_plane_host }}"
+      when: join_token is defined
+      changed_when: true
+      failed_when: false
+      no_log: true
+
+- name: Wait for the node to become Ready
+  ansible.builtin.command: >-
+    kubectl --kubeconfig {{ admin_kubeconfig }} wait node/{{ inventory_hostname }}
+    --for=condition=Ready --timeout=300s
+  delegate_to: "{{ control_plane_host }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Read current role label
+  ansible.builtin.command: >-
+    kubectl --kubeconfig {{ admin_kubeconfig }} get node {{ inventory_hostname }}
+    -o jsonpath={.metadata.labels}
+  delegate_to: "{{ control_plane_host }}"
+  register: join_labels
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+# node-role.kubernetes.io/* cannot be self-assigned by kubelet (NodeRestriction).
+- name: Add storage role label to this node only
+  ansible.builtin.command: >-
+    kubectl --kubeconfig {{ admin_kubeconfig }} label node {{ inventory_hostname }}
+    {{ storage_node_role_label }}=true
+  delegate_to: "{{ control_plane_host }}"
+  when:
+    - not ansible_check_mode
+    - (join_labels.stdout | from_json).get(storage_node_role_label) is none

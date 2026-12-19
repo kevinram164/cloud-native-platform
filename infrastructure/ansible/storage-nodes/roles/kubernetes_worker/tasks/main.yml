@@ -1,0 +1,49 @@
+---
+- name: Create keyrings directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Download Kubernetes apt key ({{ k8s_apt_series }})
+  ansible.builtin.get_url:
+    url: "https://pkgs.k8s.io/core:/stable:/{{ k8s_apt_series }}/deb/Release.key"
+    dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
+    mode: "0644"
+
+- name: Add Kubernetes apt source
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.asc]
+      https://pkgs.k8s.io/core:/stable:/{{ k8s_apt_series }}/deb/ /
+    filename: kubernetes
+    state: present
+
+- name: Install pinned kubeadm, kubelet, kubectl
+  ansible.builtin.apt:
+    name:
+      - "kubeadm={{ k8s_package_version }}"
+      - "kubelet={{ k8s_package_version }}"
+      - "kubectl={{ k8s_package_version }}"
+    state: present
+    update_cache: true
+    allow_downgrade: false
+
+- name: Hold Kubernetes packages
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: [kubeadm, kubelet, kubectl]
+
+- name: Enable kubelet (it crash-loops until kubeadm join; expected)
+  ansible.builtin.service:
+    name: kubelet
+    enabled: true
+
+- name: Verify kubeadm version
+  ansible.builtin.command: kubeadm version -o short
+  register: kubeadm_version
+  changed_when: false
+  check_mode: false
+  failed_when: kubeadm_version.stdout != 'v' ~ k8s_version
+  when: not ansible_check_mode

@@ -1,0 +1,18 @@
+---
+# Prepares OS, containerd and Kubernetes packages on storage nodes. Does NOT join the cluster
+# and never touches block devices.
+# Dry run first: ansible-playbook playbooks/bootstrap-storage.yml --check --diff
+# Single node:   ansible-playbook playbooks/bootstrap-storage.yml --limit npd-storage01
+
+- name: Bootstrap storage nodes
+  hosts: storage_nodes
+  gather_facts: true
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - preflight
+    - common
+    - containerd
+    - kubernetes_worker
+    - ceph_prerequisites

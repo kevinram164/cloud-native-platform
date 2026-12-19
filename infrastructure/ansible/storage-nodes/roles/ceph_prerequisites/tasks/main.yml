@@ -1,0 +1,37 @@
+---
+# Only installs tooling Rook/Ceph-CSI expect on the host. Never touches block devices.
+
+- name: Install Ceph host prerequisites
+  ansible.builtin.apt:
+    name:
+      - lvm2          # Rook OSD prepare (ceph-volume) needs LVM tools on the host
+      - udev
+      - nfs-common    # keeps nfs-csi node plugin functional on this node
+      - kmod
+    state: present
+
+- name: Ensure udev is running
+  ansible.builtin.service:
+    name: systemd-udevd
+    state: started
+
+- name: Keep /var/lib/rook on the OS disk (Ceph MON/config data)
+  ansible.builtin.file:
+    path: /var/lib/rook
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Check containerd file descriptor limit (low limits break MON quorum)
+  ansible.builtin.command: systemctl show containerd -p LimitNOFILE --value
+  register: ceph_prereq_nofile
+  changed_when: false
+  check_mode: false
+
+- name: Warn when containerd LimitNOFILE is low
+  ansible.builtin.debug:
+    msg: "containerd LimitNOFILE={{ ceph_prereq_nofile.stdout }}; expected infinity or >= 1048576."
+  when:
+    - ceph_prereq_nofile.stdout != 'infinity'
+    - ceph_prereq_nofile.stdout | int < 1048576

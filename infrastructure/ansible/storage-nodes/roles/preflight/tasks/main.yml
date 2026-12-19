@@ -1,0 +1,137 @@
+---
+# Read-only checks. Every task here must be safe to run any number of times.
+
+- name: Assert this host is a storage node (never touch existing app workers)
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname in groups['storage_nodes']
+      - inventory_hostname is match('^npd-storage0[1-9]$')
+    fail_msg: "{{ inventory_hostname }} is not a storage node; refusing to continue."
+
+- name: Assert required variables are set
+  ansible.builtin.assert:
+    that:
+      - k8s_package_version | length > 0
+      - containerd_package | length > 0
+      - containerd_package_version | length > 0
+      - control_plane_host in groups['control_plane']
+    fail_msg: >-
+      Fill k8s_package_version / containerd_package / containerd_package_version in
+      group_vars/all.yml (run playbooks/discover-reference.yml first).
+  run_once: true
+
+- name: Warn when DNS / NTP are not pinned
+  ansible.builtin.debug:
+    msg: "dns_servers or ntp_servers empty: the node keeps DHCP/netplan DNS and default NTP. Confirm this is intended."
+  when: dns_servers | length == 0 or ntp_servers | length == 0
+  run_once: true
+
+- name: Assert OS and hardware
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == expected_os_distribution
+      - ansible_distribution_version == expected_os_version
+      - ansible_architecture == 'x86_64'
+      - ansible_processor_vcpus | int >= min_vcpus
+      - ansible_memtotal_mb | int >= min_memory_mb
+    fail_msg: >-
+      {{ ansible_distribution }} {{ ansible_distribution_version }}, {{ ansible_processor_vcpus }} vCPU,
+      {{ ansible_memtotal_mb }} MB does not meet {{ expected_os_distribution }} {{ expected_os_version }},
+      {{ min_vcpus }} vCPU, {{ min_memory_mb }} MB.
+
+- name: Report kernel (Rook requires >= 5.11 for msgr2-only kernel clients)
+  ansible.builtin.assert:
+    that:
+      - ansible_kernel is version('5.11', '>=')
+    success_msg: "kernel {{ ansible_kernel }}"
+
+- name: Check rbd and ceph kernel modules are available
+  ansible.builtin.command: "modinfo -n {{ item }}"
+  loop: [rbd, ceph]
+  changed_when: false
+  check_mode: false
+
+- name: Check this host is not already a cluster member
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: preflight_kubelet_conf
+
+- name: Report join state
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} already has /etc/kubernetes/kubelet.conf (joined before); join will be skipped."
+  when: preflight_kubelet_conf.stat.exists
+
+- name: Check node name is free in the cluster
+  ansible.builtin.command: >-
+    kubectl --kubeconfig {{ admin_kubeconfig }} get node {{ inventory_hostname }}
+    -o name --ignore-not-found
+  delegate_to: "{{ control_plane_host }}"
+  register: preflight_node_lookup
+  changed_when: false
+  check_mode: false
+
+- name: Fail when the node name exists but this host was never joined
+  ansible.builtin.assert:
+    that:
+      - preflight_node_lookup.stdout | length == 0 or preflight_kubelet_conf.stat.exists
+    fail_msg: "Node {{ inventory_hostname }} exists in the cluster but this VM has no kubelet.conf: name collision."
+
+- name: Read API server endpoint from the control plane
+  ansible.builtin.command: >-
+    kubectl --kubeconfig {{ admin_kubeconfig }} config view --minify
+    -o jsonpath={.clusters[0].cluster.server}
+  delegate_to: "{{ control_plane_host }}"
+  register: preflight_api_server
+  changed_when: false
+  check_mode: false
+  run_once: true
+
+- name: Check TCP reachability of the API server from the storage node
+  ansible.builtin.wait_for:
+    host: "{{ preflight_api_server.stdout | urlsplit('hostname') }}"
+    port: "{{ preflight_api_server.stdout | urlsplit('port') | default(6443, true) }}"
+    timeout: 5
+
+- name: Check time synchronisation
+  ansible.builtin.command: timedatectl show -p NTPSynchronized --value
+  register: preflight_ntp
+  changed_when: false
+  check_mode: false
+
+- name: Report time synchronisation
+  ansible.builtin.debug:
+    msg: "NTPSynchronized={{ preflight_ntp.stdout }} (must be 'yes' before Ceph MONs start)"
+
+- name: Validate Ceph data disk (read-only script, not persisted on the node)
+  ansible.builtin.script:
+    cmd: >-
+      {{ playbook_dir }}/../files/validate-disks.sh
+      --expected-size-gb {{ ceph_osd_expected_size_gb }}
+      --tolerance-gb {{ ceph_osd_size_tolerance_gb }}
+      {{ ('--device ' ~ ceph_osd_device) if (ceph_osd_device | default('')) | length > 0 else '' }}
+  register: preflight_disks
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Show disk inventory
+  ansible.builtin.debug:
+    var: preflight_disks.stdout_lines
+
+- name: Stop unless exactly one clean disk was found
+  ansible.builtin.assert:
+    that:
+      - preflight_disks.rc == 0
+    fail_msg: >-
+      Disk validation failed ({{ preflight_disks.stdout_lines | last | default('no output') }}).
+      Do NOT wipe anything automatically. Inspect the disk manually and escalate.
+
+- name: Record verified OSD device
+  ansible.builtin.set_fact:
+    verified_osd_by_id: "{{ (preflight_disks.stdout_lines | last | regex_search('by_id=(\\S*)', '\\1')) | first }}"
+
+- name: Report verified OSD device
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: verified OSD device {{ verified_osd_by_id }}.
+      Put this value in ceph_osd_device (hosts.yml) and in the CephCluster storage.nodes list.

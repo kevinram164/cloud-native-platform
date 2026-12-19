@@ -1,0 +1,14 @@
+---
+# Joins storage nodes one at a time with taint dedicated=storage:NoSchedule set at registration.
+# Requires explicit approval before running. Re-running skips nodes that already joined.
+# Run: ansible-playbook playbooks/join-cluster.yml --limit npd-storage01
+
+- name: Join storage nodes to npd-k8s
+  hosts: storage_nodes
+  gather_facts: true
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - preflight
+    - kubeadm_join

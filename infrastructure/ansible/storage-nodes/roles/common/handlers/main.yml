@@ -1,0 +1,9 @@
+---
+- name: Restart systemd-resolved
+  ansible.builtin.service:
+    name: systemd-resolved
+    state: restarted
+
+- name: Reload chrony sources
+  ansible.builtin.command: chronyc reload sources
+  changed_when: true

@@ -1,0 +1,104 @@
+---
+# Read-only discovery on an EXISTING worker (npd-worker01).
+# Nothing on the reference node is changed; files are only fetched to the control machine.
+# Run: ansible-playbook playbooks/discover-reference.yml
+
+- name: Discover package versions and runtime config from the reference node
+  hosts: reference_nodes
+  gather_facts: true
+  become: true
+  vars:
+    reference_dir: "{{ inventory_dir }}/reference"
+  tasks:
+    - name: Installed package versions
+      ansible.builtin.shell: >-
+        dpkg-query -W -f='${Package} ${Version} ${db:Status-Abbrev}\n'
+        containerd containerd.io kubeadm kubelet kubectl 2>/dev/null || true
+      register: ref_pkgs
+      changed_when: false
+      check_mode: false
+
+    - name: Held packages
+      ansible.builtin.command: apt-mark showhold
+      register: ref_holds
+      changed_when: false
+      check_mode: false
+
+    - name: containerd binary version
+      ansible.builtin.command: containerd --version
+      register: ref_containerd_version
+      changed_when: false
+      check_mode: false
+
+    - name: containerd unit limits
+      ansible.builtin.command: systemctl show containerd -p LimitNOFILE -p ExecStart
+      register: ref_containerd_unit
+      changed_when: false
+      check_mode: false
+
+    - name: Apt sources for Kubernetes and Docker
+      ansible.builtin.shell: grep -rhE 'pkgs.k8s.io|download.docker.com' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null || true
+      register: ref_sources
+      changed_when: false
+      check_mode: false
+
+    - name: kubelet flags
+      ansible.builtin.shell: cat /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet 2>/dev/null || true
+      register: ref_kubelet_flags
+      changed_when: false
+      check_mode: false
+
+    - name: Registry trust directories
+      ansible.builtin.shell: ls -1 /etc/containerd/certs.d 2>/dev/null || true
+      register: ref_certs_d
+      changed_when: false
+      check_mode: false
+
+    - name: Static host entries
+      ansible.builtin.shell: grep -vE '^\s*(#|$)|localhost|127\.0\.1\.1' /etc/hosts || true
+      register: ref_hosts
+      changed_when: false
+      check_mode: false
+
+    - name: Detect credentials inside containerd config
+      ansible.builtin.shell: grep -ciE 'auth|password|token' /etc/containerd/config.toml || true
+      register: ref_cfg_secrets
+      changed_when: false
+      check_mode: false
+
+    - name: Create local reference directory (git-ignored)
+      ansible.builtin.file:
+        path: "{{ reference_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+      check_mode: false
+
+    - name: Fetch containerd config
+      ansible.builtin.fetch:
+        src: /etc/containerd/config.toml
+        dest: "{{ reference_dir }}/containerd-config.toml"
+        flat: true
+      check_mode: false
+
+    - name: Fetch registry CA if present
+      ansible.builtin.fetch:
+        src: "/etc/containerd/certs.d/{{ harbor_registry_host }}/ca.crt"
+        dest: "{{ reference_dir }}/harbor-ca.crt"
+        flat: true
+        fail_on_missing: false
+      check_mode: false
+
+    - name: Summary (copy these values into group_vars/all.yml)
+      ansible.builtin.debug:
+        msg:
+          - "packages: {{ ref_pkgs.stdout_lines }}"
+          - "held: {{ ref_holds.stdout_lines }}"
+          - "containerd: {{ ref_containerd_version.stdout }}"
+          - "containerd unit: {{ ref_containerd_unit.stdout_lines }}"
+          - "apt sources: {{ ref_sources.stdout_lines }}"
+          - "kubelet flags: {{ ref_kubelet_flags.stdout_lines }}"
+          - "certs.d: {{ ref_certs_d.stdout_lines }}"
+          - "/etc/hosts extra entries: {{ ref_hosts.stdout_lines }}"
+          - "credential-like lines in containerd config: {{ ref_cfg_secrets.stdout }} (if > 0, review reference/containerd-config.toml; never commit it)"

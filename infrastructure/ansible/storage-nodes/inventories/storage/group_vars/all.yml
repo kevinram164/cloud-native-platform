@@ -1,0 +1,62 @@
+---
+# Values marked REQUIRED must be filled before bootstrap; preflight fails otherwise.
+# Copy exact values from playbooks/discover-reference.yml output (npd-worker01).
+
+# --- Kubernetes (must match the existing cluster: v1.34.12) ---
+k8s_version: "1.34.12"
+k8s_apt_series: "v1.34"
+k8s_package_version: ""          # REQUIRED, e.g. "1.34.12-1.1" (dpkg-query on reference node)
+k8s_cri_socket: "unix:///var/run/containerd/containerd.sock"
+
+# --- containerd (must match existing nodes: 2.2.1, SystemdCgroup=true) ---
+containerd_package: ""           # REQUIRED, "containerd.io" (Docker repo) or "containerd" (Ubuntu repo)
+containerd_package_version: ""   # REQUIRED, exact apt version string from reference node
+# When present (fetched by discover-reference.yml) this file is installed as-is.
+containerd_reference_config: "{{ inventory_dir }}/reference/containerd-config.toml"
+
+# --- Private registry trust (same as existing nodes, K8S-DEPLOY-GUIDE section 5) ---
+harbor_registry_host: "npd-harbor.co"
+harbor_ca_cert_file: "{{ inventory_dir }}/reference/harbor-ca.crt"   # optional; skipped if absent
+extra_hosts_entries: []          # e.g. [{ip: "10.100.1.100", names: ["npd-harbor.co"]}] if not served by DNS
+
+# --- Name resolution and time ---
+dns_servers: []                  # REQUIRED unless DHCP/netplan already provides correct DNS
+dns_search_domains: []
+ntp_servers: []                  # REQUIRED unless default Ubuntu NTP is reachable
+
+# --- Control plane access (read-only queries + bootstrap token) ---
+control_plane_host: npd-master
+admin_kubeconfig: /etc/kubernetes/admin.conf
+join_token_ttl: "15m"
+
+# --- Storage node identity ---
+storage_node_labels:
+  storage: ceph
+  workload: storage
+storage_node_role_label: "node-role.kubernetes.io/storage"
+storage_node_taint:
+  key: dedicated
+  value: storage
+  effect: NoSchedule
+
+# --- Kubelet reservations for 8 GB nodes (docs/rook-ceph/03-resource-sizing.md) ---
+kubelet_system_reserved:
+  cpu: 200m
+  memory: 256Mi
+kubelet_kube_reserved:
+  cpu: 200m
+  memory: 256Mi
+kubelet_eviction_hard:
+  memory.available: 200Mi
+  nodefs.available: "10%"
+  nodefs.inodesFree: "5%"
+  imagefs.available: "15%"
+  imagefs.inodesFree: "5%"
+
+# --- Hardware expectations (docs/rook-ceph/02-architecture-lld.md) ---
+expected_os_distribution: Ubuntu
+expected_os_version: "24.04"
+min_vcpus: 4
+min_memory_mb: 7500
+ceph_osd_expected_size_gb: 150
+ceph_osd_size_tolerance_gb: 5

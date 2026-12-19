@@ -1,0 +1,11 @@
+---
+# Read-only. Safe to run repeatedly, also with --check.
+# Run: ansible-playbook playbooks/preflight.yml
+
+- name: Preflight checks for storage nodes
+  hosts: storage_nodes
+  gather_facts: true
+  become: true
+  any_errors_fatal: true
+  roles:
+    - preflight

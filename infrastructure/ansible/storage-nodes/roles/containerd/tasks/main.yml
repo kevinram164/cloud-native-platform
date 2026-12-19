@@ -1,0 +1,125 @@
+---
+- name: Add Docker apt repository (only when containerd comes from containerd.io)
+  when: containerd_package == 'containerd.io'
+  block:
+    - name: Create keyrings directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Download Docker apt key
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+
+    - name: Add Docker apt source
+      ansible.builtin.apt_repository:
+        repo: >-
+          deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc]
+          https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable
+        filename: docker
+        state: present
+
+- name: Install pinned containerd
+  ansible.builtin.apt:
+    name: "{{ containerd_package }}={{ containerd_package_version }}"
+    state: present
+    update_cache: true
+    allow_downgrade: false
+
+- name: Hold containerd package
+  ansible.builtin.dpkg_selections:
+    name: "{{ containerd_package }}"
+    selection: hold
+
+- name: Check for reference containerd config
+  ansible.builtin.stat:
+    path: "{{ containerd_reference_config }}"
+  delegate_to: localhost
+  become: false
+  register: containerd_ref_cfg
+
+- name: Install containerd config copied from the reference node
+  ansible.builtin.copy:
+    src: "{{ containerd_reference_config }}"
+    dest: /etc/containerd/config.toml
+    owner: root
+    group: root
+    mode: "0644"
+  when: containerd_ref_cfg.stat.exists
+  notify: Restart containerd
+
+- name: Generate default containerd config (no reference file)
+  when: not containerd_ref_cfg.stat.exists
+  block:
+    - name: Create /etc/containerd
+      ansible.builtin.file:
+        path: /etc/containerd
+        state: directory
+        mode: "0755"
+
+    - name: Render default config
+      ansible.builtin.shell: containerd config default > /etc/containerd/config.toml
+      args:
+        creates: /etc/containerd/config.toml
+      notify: Restart containerd
+
+    - name: Use systemd cgroup driver
+      ansible.builtin.replace:
+        path: /etc/containerd/config.toml
+        regexp: 'SystemdCgroup = false'
+        replace: 'SystemdCgroup = true'
+      notify: Restart containerd
+
+- name: Trust private registry CA
+  block:
+    - name: Check for registry CA file
+      ansible.builtin.stat:
+        path: "{{ harbor_ca_cert_file }}"
+      delegate_to: localhost
+      become: false
+      register: containerd_harbor_ca
+
+    - name: Install registry hosts.toml and CA
+      when: containerd_harbor_ca.stat.exists
+      block:
+        - name: Create certs.d directory for the registry
+          ansible.builtin.file:
+            path: "/etc/containerd/certs.d/{{ harbor_registry_host }}"
+            state: directory
+            mode: "0755"
+
+        - name: Copy registry CA
+          ansible.builtin.copy:
+            src: "{{ harbor_ca_cert_file }}"
+            dest: "/etc/containerd/certs.d/{{ harbor_registry_host }}/ca.crt"
+            mode: "0644"
+
+        - name: Write hosts.toml
+          ansible.builtin.copy:
+            dest: "/etc/containerd/certs.d/{{ harbor_registry_host }}/hosts.toml"
+            content: |
+              server = "https://{{ harbor_registry_host }}"
+              [host."https://{{ harbor_registry_host }}"]
+                capabilities = ["pull", "resolve"]
+                ca = "/etc/containerd/certs.d/{{ harbor_registry_host }}/ca.crt"
+            mode: "0644"
+
+- name: Enable containerd
+  ansible.builtin.service:
+    name: containerd
+    state: started
+    enabled: true
+
+- name: Flush handlers so containerd runs with the final config before kubelet
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify cgroup driver
+  ansible.builtin.command: containerd config dump
+  register: containerd_dump
+  changed_when: false
+  check_mode: false
+  failed_when: "'SystemdCgroup = true' not in containerd_dump.stdout"
+  when: not ansible_check_mode

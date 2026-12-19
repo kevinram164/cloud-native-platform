@@ -1,0 +1,4 @@
+*.retry
+collections/
+# Files fetched from the reference node may contain registry credentials
+inventories/*/reference/

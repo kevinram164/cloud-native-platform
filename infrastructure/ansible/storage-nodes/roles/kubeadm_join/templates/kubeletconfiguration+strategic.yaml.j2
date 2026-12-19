@@ -1,0 +1,14 @@
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+systemReserved:
+{% for k, v in kubelet_system_reserved.items() %}
+  {{ k }}: "{{ v }}"
+{% endfor %}
+kubeReserved:
+{% for k, v in kubelet_kube_reserved.items() %}
+  {{ k }}: "{{ v }}"
+{% endfor %}
+evictionHard:
+{% for k, v in kubelet_eviction_hard.items() %}
+  {{ k }}: "{{ v }}"
+{% endfor %}

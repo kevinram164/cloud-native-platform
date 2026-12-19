@@ -1,0 +1,131 @@
+---
+# Read-only post-join validation (acceptance criteria of Phase 3).
+# Run: ansible-playbook playbooks/validate-storage.yml
+
+- name: Validate storage node host state
+  hosts: storage_nodes
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Services active
+      ansible.builtin.command: "systemctl is-active {{ item }}"
+      loop: [containerd, kubelet, chrony, systemd-udevd]
+      changed_when: false
+      check_mode: false
+
+    - name: Swap is off
+      ansible.builtin.assert:
+        that: ansible_swaptotal_mb | int == 0
+
+    - name: Kernel modules loaded
+      ansible.builtin.shell: "lsmod | awk '{print $1}' | grep -qx {{ item }}"
+      loop: [overlay, br_netfilter, rbd, ceph]
+      changed_when: false
+      check_mode: false
+
+    - name: Read kubelet config
+      ansible.builtin.slurp:
+        src: /var/lib/kubelet/config.yaml
+      register: validate_kubelet_cfg
+
+    - name: Kubelet reservations applied
+      vars:
+        kubelet_cfg: "{{ validate_kubelet_cfg.content | b64decode | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - kubelet_cfg.systemReserved.memory == kubelet_system_reserved.memory
+          - kubelet_cfg.kubeReserved.memory == kubelet_kube_reserved.memory
+          - kubelet_cfg.evictionHard['memory.available'] == kubelet_eviction_hard['memory.available']
+
+    - name: Package versions pinned
+      ansible.builtin.command: apt-mark showhold
+      register: validate_holds
+      changed_when: false
+      check_mode: false
+      failed_when: >-
+        not (['kubeadm', 'kubelet', 'kubectl', containerd_package] | difference(validate_holds.stdout_lines) | length == 0)
+
+    - name: Ceph data disk is still untouched (read-only)
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/../files/validate-disks.sh --quiet
+          --expected-size-gb {{ ceph_osd_expected_size_gb }}
+          --tolerance-gb {{ ceph_osd_size_tolerance_gb }}
+          {{ ('--device ' ~ ceph_osd_device) if (ceph_osd_device | default('')) | length > 0 else '' }}
+      register: validate_disks
+      changed_when: false
+      check_mode: false
+
+- name: Validate storage nodes from the control plane (read-only kubectl)
+  hosts: storage_nodes
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Read node object
+      ansible.builtin.command: >-
+        kubectl --kubeconfig {{ admin_kubeconfig }} get node {{ inventory_hostname }} -o json
+      delegate_to: "{{ control_plane_host }}"
+      register: validate_node
+      changed_when: false
+      check_mode: false
+
+    - name: Node is Ready, labelled, tainted and on the cluster version
+      vars:
+        node: "{{ validate_node.stdout | from_json }}"
+        ready: "{{ node.status.conditions | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | first }}"
+        taints: "{{ node.spec.taints | default([]) }}"
+      ansible.builtin.assert:
+        that:
+          - ready == 'True'
+          - node.metadata.labels[storage_node_role_label] | default('') == 'true'
+          - node.metadata.labels.storage | default('') == storage_node_labels.storage
+          - node.metadata.labels.workload | default('') == storage_node_labels.workload
+          - taints | selectattr('key', 'equalto', storage_node_taint.key)
+                   | selectattr('effect', 'equalto', storage_node_taint.effect)
+                   | list | length == 1
+          - node.status.nodeInfo.kubeletVersion == 'v' ~ k8s_version
+
+    - name: Cilium agent running on the node
+      ansible.builtin.command: >-
+        kubectl --kubeconfig {{ admin_kubeconfig }} -n kube-system get pods -l k8s-app=cilium
+        --field-selector spec.nodeName={{ inventory_hostname }}
+        -o jsonpath={.items[*].status.phase}
+      delegate_to: "{{ control_plane_host }}"
+      register: validate_cilium
+      changed_when: false
+      check_mode: false
+      failed_when: validate_cilium.stdout != 'Running'
+
+    - name: Cilium agent health on the node
+      ansible.builtin.shell: >-
+        pod=$(kubectl --kubeconfig {{ admin_kubeconfig }} -n kube-system get pods -l k8s-app=cilium
+        --field-selector spec.nodeName={{ inventory_hostname }} -o name) &&
+        kubectl --kubeconfig {{ admin_kubeconfig }} -n kube-system exec "$pod" -c cilium-agent --
+        cilium-dbg status --brief
+      delegate_to: "{{ control_plane_host }}"
+      register: validate_cilium_health
+      changed_when: false
+      check_mode: false
+
+    - name: Only DaemonSet pods run on the storage node (no application pods)
+      ansible.builtin.command: >-
+        kubectl --kubeconfig {{ admin_kubeconfig }} get pods -A
+        --field-selector spec.nodeName={{ inventory_hostname }} -o json
+      delegate_to: "{{ control_plane_host }}"
+      register: validate_pods
+      changed_when: false
+      check_mode: false
+
+    - name: Report non-DaemonSet pods
+      vars:
+        pods: "{{ (validate_pods.stdout | from_json)['items'] }}"
+        non_ds: >-
+          {{ pods | rejectattr('metadata.ownerReferences', 'undefined')
+                  | selectattr('metadata.ownerReferences.0.kind', 'ne', 'DaemonSet')
+                  | map(attribute='metadata.name') | list
+             + (pods | selectattr('metadata.ownerReferences', 'undefined')
+                     | map(attribute='metadata.name') | list) }}
+      ansible.builtin.assert:
+        that: non_ds | length == 0
+        fail_msg: "Unexpected non-DaemonSet pods on {{ inventory_hostname }}: {{ non_ds }}"
+        success_msg: "{{ pods | length }} pods, all from DaemonSets"

@@ -1,0 +1,21 @@
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: JoinConfiguration
+discovery:
+  bootstrapToken:
+    apiServerEndpoint: "{{ join_api_endpoint }}"
+    token: "{{ join_token }}"
+    caCertHashes:
+      - "{{ join_ca_hash }}"
+nodeRegistration:
+  name: "{{ inventory_hostname }}"
+  criSocket: "{{ k8s_cri_socket }}"
+  # Taint is applied at registration so no application pod can land here first.
+  taints:
+    - key: "{{ storage_node_taint.key }}"
+      value: "{{ storage_node_taint.value }}"
+      effect: "{{ storage_node_taint.effect }}"
+  kubeletExtraArgs:
+    - name: node-labels
+      value: "{{ storage_node_labels.items() | map('join', '=') | join(',') }}"
+patches:
+  directory: /etc/kubernetes/patches

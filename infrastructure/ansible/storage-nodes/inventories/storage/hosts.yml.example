@@ -1,0 +1,39 @@
+# Copy to hosts.yml and fill every <...> value. Do not put passwords or tokens here.
+all:
+  children:
+    # New dedicated Ceph storage nodes — the ONLY hosts this automation changes.
+    storage_nodes:
+      hosts:
+        npd-storage01:
+          ansible_host: "<IP-STORAGE-01>"
+          # Set after preflight reports the verified device (stable /dev/disk/by-id path).
+          ceph_osd_device: ""
+        npd-storage02:
+          ansible_host: "<IP-STORAGE-02>"
+          ceph_osd_device: ""
+        npd-storage03:
+          ansible_host: "<IP-STORAGE-03>"
+          ceph_osd_device: ""
+      vars:
+        ansible_user: "<ssh-user>"
+        ansible_become: true
+
+    # Used only to create a short-lived join token, label/verify the NEW nodes
+    # and run read-only kubectl queries. Never reconfigured.
+    control_plane:
+      hosts:
+        npd-master:
+          ansible_host: 10.100.1.110
+      vars:
+        ansible_user: "<ssh-user>"
+        ansible_become: true
+
+    # Existing worker used read-only by playbooks/discover-reference.yml to copy
+    # package versions and containerd settings. Never reconfigured.
+    reference_nodes:
+      hosts:
+        npd-worker01:
+          ansible_host: 10.100.1.121
+      vars:
+        ansible_user: "<ssh-user>"
+        ansible_become: true

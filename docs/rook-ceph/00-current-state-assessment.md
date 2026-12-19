@@ -1,0 +1,410 @@
+# Phase 0 — Đánh giá hiện trạng (Current State Assessment)
+
+| Mục | Giá trị |
+|-----|---------|
+| Ngày thu thập | 2026-12-19 |
+| Phạm vi | Repository `cloud-native-platform` (+ các repo lab trong workspace), cụm kubeadm `npd-k8s` (context `kubernetes-admin@kubernetes`), thông tin ESXi do người vận hành cung cấp |
+| Phương pháp | Chỉ đọc: đọc source, `kubectl get/top`, `kubectl get --raw .../configz`, kubelet stats summary, `helm search/show` (chỉ cập nhật cache Helm cục bộ). **Không** thay đổi gì trên cụm, ESXi hay NFS server |
+| Trạng thái | Chờ phê duyệt trước Phase 1 |
+
+Ký hiệu độ tin cậy: **[XM]** đã xác minh trực tiếp trên cụm/repo; **[CC]** do người vận hành cung cấp, chưa xác minh; **[CX]** chưa xác minh, cần bổ sung.
+
+---
+
+## 1. Tóm tắt điều hành
+
+1. **Cụm Kubernetes tương thích Rook mới nhất.** Kubernetes v1.34.12, Ubuntu 24.04.5, kernel 6.8, containerd 2.2.1 đều nằm trong yêu cầu của Rook v1.21.4 (hỗ trợ K8s v1.32–v1.37) và Ceph v20.2.4 (Tentacle). **[XM]**
+2. **Dung lượng là giới hạn lớn nhất.** NFS hiện dùng **255.3 GiB thực tế** (390.1 GiB tổng, còn 118 GiB); PVC đã cấp phát 470 GiB. Cụm Ceph 3 × 200 GB với replica 3 chỉ có **~200 GB khả dụng lý thuyết, ~140 GB nên dùng**. → **Không thể chuyển toàn bộ dữ liệu NFS sang Ceph**; chỉ chuyển có chọn lọc (DB, Vault, Jenkins, …) cho tới khi mở rộng dung lượng. **[XM]**
+3. **8 GB RAM/storage node không đủ** cho OSD + MON + MGR + MDS + DaemonSet hệ thống khi recovery. Tối thiểu 12 GB, khuyến nghị 16 GB (chi tiết mục 7). Host ESXi còn ~131 GB RAM trống nên khả thi. **[CC]**
+4. **Datastore placement đề xuất làm datastore1 và datastore4 còn < 20% trống** sau khi tạo VM. Cần giảm data disk xuống ~150 GB hoặc đổi placement (mục 8). Chưa xác minh loại đĩa và ánh xạ datastore → đĩa vật lý. **[CC]/[CX]**
+5. **Không có physical HA.** Một host ESXi, một NIC vật lý. Ceph chỉ chịu được lỗi **một storage VM**, không chịu được lỗi host, lỗi RAID/controller chung, hay lỗi NIC.
+6. **Chưa có cơ chế backup/snapshot nào trên cụm**: không có Velero, không có CRD `snapshot.storage.k8s.io` và snapshot-controller. Đây là prerequisite cho VolumeSnapshotClass. **[XM]**
+7. **Rủi ro GitOps cần xử lý ngay**: Application `platform-app-of-apps-dev-k8s` đang auto-sync thư mục `argocd/applications/platform/`. Trong working tree có các file Rook chưa commit từ lần làm việc trước, cấu hình **trái với yêu cầu hiện tại** (đặt OSD trên worker ứng dụng, `deviceFilter: ^sdb$`, Rook v1.18). **Không được commit/push các file này** (mục 11).
+8. **Cilium v1.16.0 đã hết hỗ trợ** và chưa từng được e2e test với K8s 1.34 (Cilium stable hiện tại 1.20.x test K8s 1.33–1.36). Không chặn Rook nhưng là rủi ro nền tảng; cilium-agent trên master đã restart 91 lần. **[XM]**
+
+---
+
+## 2. Repository
+
+### 2.1 Cấu trúc liên quan **[XM]**
+
+Workspace `D:\Tai-lieu\LPI-DOCKER-K8S\OCP` chứa nhiều repo độc lập. Repo vận hành cụm là **`cloud-native-platform`** (remote `github.com/kevinram164/cloud-native-platform`, nhánh `main`).
+
+```text
+cloud-native-platform/
+├── docs/                                   # tài liệu chung (FINERACT, INSTANA, …) → đặt docs/rook-ceph/ ở đây
+└── phase9-gitops-platform/
+    ├── K8S-DEPLOY-GUIDE.md                 # hướng dẫn dựng cụm kubeadm (cụm dựng thủ công)
+    ├── bootstrap/BOOTSTRAP.md
+    └── environments/dev-k8s/               # môi trường của cụm này
+        ├── appproject.yaml                 # AppProject "platform" (whitelist repo/namespace/cluster resources)
+        ├── apply-argocd.sh                 # bootstrap theo STAGE=platform|infra|observability|all
+        ├── gitops-env.yaml                 # IP node, domain, storageClass
+        ├── argocd/
+        │   ├── app-of-apps.yaml            # root (include "*-app-of-apps.yaml") — CHƯA được apply
+        │   └── applications/
+        │       ├── platform-app-of-apps.yaml       → platform/   (auto-sync, selfHeal)
+        │       ├── infra-app-of-apps.yaml          → infra/
+        │       └── observability-app-of-apps.yaml  → observability/
+        ├── manifests/<component>/          # manifest thuần (base, monitoring, elastic, …)
+        ├── values/values-*.yaml            # Helm values, dùng multi-source `$values`
+        └── scripts/                        # script vận hành (bash, comment tiếng Việt)
+```
+
+Convention quan sát được:
+
+- Application tên `<group>-<component>`, label `app.kubernetes.io/part-of: phase9-gitops`, `syncPolicy.automated.prune: false`, `selfHeal: true`, sync-wave theo annotation.
+- Helm chart ngoài: hoặc `values:` inline, hoặc multi-source (`ref: values` + `$values/.../values/values-<name>.yaml`).
+- Mỗi group có `*-app-of-apps.yaml` riêng, được apply thủ công qua `apply-argocd.sh`.
+
+### 2.2 Terraform, Ansible, bootstrap **[XM]**
+
+| Hạng mục | Kết quả |
+|----------|---------|
+| Terraform VMware (`hashicorp/vsphere`) | **Không có** trong toàn bộ workspace. Chỉ có Terraform bài lab AWS (`k8s-lab/LPI/Day18`). Phase 2 đã được loại khỏi phạm vi → sẽ cung cấp hướng dẫn tạo VM thủ công |
+| Ansible cho kubeadm/containerd | **Không có**. `k8s-lab/ANSIBLE/infra-stack/roles` chỉ có role cho docker, nfs, harbor, jenkins, … (repo lab khác) |
+| Script bootstrap kubeadm | Chỉ có script học tập trong `k8s-lab/KUBERNETES/Kubernetes_prepare/...` — không phải nguồn dựng cụm hiện tại. Cụm được dựng thủ công theo `K8S-DEPLOY-GUIDE.md` |
+| Rook/Ceph | Không có trong `main`. Có file chưa commit (mục 11) |
+
+→ Ansible cho storage node phải viết mới. Đề xuất đặt tại `cloud-native-platform/infrastructure/ansible/storage-nodes/` (cần xác nhận, mục 13).
+
+### 2.3 Công cụ trên máy vận hành **[XM]**
+
+`kubectl` v1.32.0 (lệch 2 minor so với server v1.34 — ngoài skew hỗ trợ ±1, nên nâng lên 1.34), `helm`, `terraform` có sẵn; **không có `ansible`** trên máy Windows này → cần control node Linux/WSL để chạy Ansible.
+
+---
+
+## 3. Cụm Kubernetes
+
+### 3.1 Phiên bản và cấu hình **[XM]**
+
+| Thành phần | Giá trị |
+|-----------|---------|
+| Kubernetes (API server, kubeadm) | v1.34.12 |
+| kubelet | v1.34.12 (npd-worker05: v1.34.13) |
+| OS / kernel | Ubuntu 24.04.5 LTS / 6.8.0-146-generic (tất cả node) |
+| Container runtime | containerd 2.2.1 |
+| kubelet | `cgroupDriver: systemd`, `failSwapOn: true`, **không có `systemReserved`/`kubeReserved`**, `evictionHard memory.available=100Mi` |
+| kubeadm networking | `podSubnet: 172.24.0.0/16`, `serviceSubnet: 10.96.0.0/12`, `dnsDomain: cluster.local` |
+| Cilium | v1.16.0 (Helm), `ipam: cluster-pool`, `cluster-pool-ipv4-cidr: 10.0.0.0/8` (/24 mỗi node), `routing-mode: tunnel`, `tunnel-protocol: vxlan`, `kube-proxy-replacement: false` (kube-proxy đang chạy), Hubble bật |
+| Ingress | HAProxy Ingress 3.1.14, IngressClass `haproxy`, chạy trên `npd-route` |
+| Argo CD | v3.5.3 |
+| Monitoring | kube-prometheus-stack: Prometheus v3.9.1 (retention 7d / 18GB), prometheus-operator v0.88.1, kube-state-metrics v2.18.0, Grafana; `serviceMonitorSelector`, `ruleSelector`, namespace selectors đều `{}` → tự nhận ServiceMonitor/PrometheusRule mọi namespace |
+| Logging/APM | ECK (Elasticsearch 1 node, Kibana, APM), Fluent Bit, OTel Collector |
+| Khác | Instana agent, Strimzi Kafka, Kong, Vault + Agent Injector, Keycloak |
+| PriorityClass | Chỉ có `system-cluster-critical`, `system-node-critical` |
+| PodSecurity | Chỉ `ai-security-lab` gắn `enforce=baseline`; các namespace khác không gắn nhãn |
+
+Lưu ý mạng: Cilium cấp IP pod từ `10.0.0.0/8` (thực tế `10.0.x.0/24`), **không dùng** `podSubnet 172.24.0.0/16` của kubeadm (podCIDR trên Node object là 172.24.x.0/24 nhưng không có tác dụng). Dải `10.0.0.0/8` về lý thuyết bao trùm subnet node `10.100.1.0/24` và service `10.96.0.0/12`; hiện chưa xung đột vì cluster-pool cấp tuần tự từ `10.0.0.0/24`, nhưng cần ghi nhận khi thiết kế mạng Ceph.
+
+### 3.2 Node, label, taint, tài nguyên **[XM]**
+
+| Node | IP | vCPU | RAM | Root FS | Label đặc biệt | Taint | RAM đang dùng |
+|------|----|-----:|----:|--------:|----------------|-------|--------------:|
+| npd-master | 10.100.1.110 | 4 | 7.7 GiB | 116 GiB | control-plane | `node-role.kubernetes.io/control-plane:NoSchedule` | 30% |
+| npd-route | 10.100.1.46 | 2 | 3.7 GiB | 56 GiB | `ingress=yes`, `node-role.kubernetes.io/ingress=true`, `node-type=route` | `ingress=only:NoSchedule` | 26% |
+| npd-worker01 | 10.100.1.121 | 6 | 15.7 GiB | 116 GiB | — | — | 44% |
+| npd-worker02 | 10.100.1.122 | 6 | 15.7 GiB | 116 GiB | `workertype=monitor` | — | 52% |
+| npd-worker03 | 10.100.1.123 | 6 | 15.7 GiB | 116 GiB | — | — | 54% |
+| npd-worker04 | 10.100.1.124 | 6 | 15.7 GiB | 116 GiB | — | — | 50% |
+| npd-worker05 | 10.100.1.125 | 6 | 15.6 GiB | **20 GiB** | `workertype=ai` | `workload=ai:NoSchedule` | 10% |
+
+**Khác biệt với mô tả ban đầu**: yêu cầu ghi "3 Application Worker Nodes", thực tế có **5 worker** (worker05 tham gia 7 ngày trước, dành cho AI và có taint). Tổng vCPU của 7 node K8s là 36.
+
+### 3.3 DaemonSet và khả năng chịu taint mới **[XM]**
+
+Taint đề xuất `dedicated=storage:NoSchedule` chỉ ảnh hưởng pod không có toleration phù hợp. Dựa trên số pod DESIRED so với 7 node (3 node đang có taint):
+
+| DaemonSet | Desired/7 node | Chạy trên storage node có taint? |
+|-----------|---------------:|------------------------------|
+| kube-system/cilium (toleration `operator: Exists`) | 7 | Có |
+| kube-system/cilium-envoy | 7 | Có (đã chạy trên node có taint) |
+| kube-system/kube-proxy | 7 | Có |
+| kube-system/csi-nfs-node | 7 | Có |
+| monitoring/node-exporter | 7 | Có |
+| observability/fluent-bit | 7 | Có |
+| instana-agent/instana-agent | **4** | **Không** — không chạy trên master/route/worker05; sẽ không chạy trên storage node nếu không thêm toleration |
+| haproxy-ingress | 1 | Không (nodeSelector `ingress=yes`) — đúng mong muốn |
+
+Kết luận: các DaemonSet hệ thống cần thiết đều tolerate mọi taint. Chỉ Instana agent cần quyết định có thêm toleration hay không (mục 13). Sẽ xác minh lại từng toleration cụ thể ở Phase 4 trước khi gắn taint.
+
+### 3.4 StorageClass, CSI, snapshot, backup **[XM]**
+
+| Hạng mục | Hiện trạng |
+|----------|-----------|
+| StorageClass | Chỉ `nfs-csi` (**default**), provisioner `nfs.csi.k8s.io`, `10.100.1.180:/shares/registry`, `subDir ${namespace}/${pvc}`, `Retain`, `Immediate`, expansion bật, mount `nfsvers=4.1,hard,timeo=600`. Quản lý bởi Application `platform-k8s-base` |
+| CSIDriver | Chỉ `nfs.csi.k8s.io` (csi-driver-nfs 4.11.0, controller 2 replica) |
+| VolumeAttachment | 0 (NFS CSI không cần attach) |
+| CRD snapshot (`snapshot.storage.k8s.io`) | **Không có**; không có snapshot-controller |
+| Velero / CRD backup | **Không có** |
+| Rook/Ceph CRD | Không có |
+| Backup hiện có | Chỉ thủ công: `scripts/nfs-reuse-prepare.sh --backup` (tar Vault + DB trên NFS server). MinIO có bucket `backups` nhưng chưa thấy job backup định kỳ **[CX]** |
+
+### 3.5 PV/PVC trên NFS **[XM]**
+
+21 PVC, tất cả `nfs-csi`, `RWO`, `Filesystem`, `Retain`, Bound. Tổng cấp phát **470 GiB**.
+
+| Namespace | PVC | Yêu cầu | Workload | Node đang chạy |
+|-----------|-----|--------:|----------|----------------|
+| minio | minio | 200Gi | Deployment minio | worker01 |
+| observability | elasticsearch-data-es-es-default-0 | 50Gi | ECK StatefulSet `es-es-default` | worker02 |
+| platform | harbor-registry | 30Gi | Deployment harbor-registry | worker03 |
+| platform | database-data-harbor-database-0 | 2Gi | STS harbor-database | worker03 |
+| platform | data-harbor-redis-0 | 1Gi | STS harbor-redis | worker04 |
+| platform | harbor-jobservice | 1Gi | Deployment harbor-jobservice | — |
+| platform | jenkins | 8Gi | STS jenkins | — |
+| kafka | data-0-npd-kafka-dual-role-{0,1,2} | 3 × 20Gi | Strimzi KafkaNodePool (StrimziPodSet) | worker01/03/04 |
+| redis | redis-data-redis-ha-node-{0,1,2} | 3 × 20Gi | STS redis-ha-node (Bitnami redis 20.6.2, Redis 7.4.2) | worker04/01/03 |
+| postgres | data-postgres-ha-postgresql-{primary,read}-0 | 2 × 1Gi | STS (Bitnami postgresql 15.5.32, PostgreSQL 16.4.0) | worker02/01 |
+| rabbit | rabbitmq-data | 8Gi | STS rabbitmq | — |
+| vault | data-vault-0 | 2Gi | STS vault (file storage) | — |
+| monitoring | prometheus-…-0 | 20Gi | Prometheus CR | — |
+| monitoring | alertmanager-…-0 | 1Gi | Alertmanager CR | — |
+| monitoring | kube-prometheus-stack-grafana | 5Gi | Deployment grafana | — |
+| ai-security-lab | ollama-models | 20Gi | Ollama (repo AI Security Lab) | — |
+
+**Dung lượng thực tế**: kubelet chỉ thấy dung lượng của cả export NFS (mọi PVC cùng một filesystem): **255.3 GiB used / 390.1 GiB, còn 118 GiB (65%)**. Dung lượng thật **theo từng PVC chưa xác minh** **[CX]** — cần chạy read-only trên NFS server: `du -sh /shares/registry/*/*` (script `nfs-reuse-prepare.sh` ở chế độ mặc định chỉ đọc và in sẵn bảng này). Con số 255 GiB có thể gồm cả thư mục cũ của cụm OCP.
+
+**Workload trong danh sách mục tiêu nhưng chưa tồn tại trên cụm**: MongoDB, Wazuh Indexer, OpenSearch, Vector Database. **[XM]** Đây là các workload tiêu tốn dung lượng/IOPS lớn; cần đưa vào capacity planning trước khi triển khai lên Ceph.
+
+### 3.6 NetworkPolicy **[XM]**
+
+15 NetworkPolicy (argocd, kafka/Strimzi, postgres, redis, ai-security-lab), 0 CiliumNetworkPolicy/ClusterwideNetworkPolicy. Không có policy default-deny toàn cụm → namespace `rook-ceph` mới không bị chặn; ngược lại cần cân nhắc policy cho `rook-ceph` ở Phase 1. Policy của postgres/redis chỉ giới hạn ingress vào pod ứng dụng, không ảnh hưởng traffic kernel RBD/CephFS (đi từ host network của node).
+
+---
+
+## 4. Hạ tầng VMware **[CC]**
+
+| Thông số | Giá trị cung cấp | Ghi chú |
+|----------|------------------|---------|
+| ESXi | 8.0.2, 10.100.1.11 | Một host duy nhất |
+| CPU | Xeon E5-2695 v4, 18 core / 36 thread, 37.71 GHz; đang dùng 19.58 GHz (52%) | Riêng 7 VM K8s đã chiếm 36 vCPU; tổng vCPU 13 VM **[CX]** |
+| RAM | 255.9 GB; dùng 124.02 GB; trống 131.88 GB | Đủ cho +24 GB (8 GB × 3) hoặc +48 GB (16 GB × 3) |
+| NIC vật lý | **1** | Tốc độ (1/10 GbE) **[CX]**. Traffic giữa các VM trên cùng vSwitch không ra NIC vật lý, nhưng traffic tới NFS/ngoài và mọi traffic quản trị dùng chung một NIC |
+| Datastore | 4 × VMFS 6 (bảng dưới) | Theo cung cấp, cả 4 là SSD **[CX]**; ánh xạ tới đĩa/RAID vật lý **[CX]** |
+| vCenter | Chưa rõ có hay không **[CX]** | Ảnh hưởng cách clone template |
+| Golden template | Chưa rõ **[CX]** | |
+
+| Datastore | Capacity | Available | % trống hiện tại | Dùng cho storage node? |
+|-----------|---------:|----------:|-----------------:|-----------------------|
+| datastore1 | 617 GB | 339.35 GB | 55.0% | Đề xuất (storage01) |
+| datastore2 | 745 GB | 95 GB | 12.8% | **Loại trừ** |
+| datastore3 | 745 GB | 476.33 GB | 63.9% | Đề xuất (storage02) |
+| datastore4 | 953.75 GB | 397.96 GB | 41.7% | Đề xuất (storage03) |
+
+Điều chưa thể giả định: datastore khác nhau **không** đồng nghĩa đĩa vật lý khác nhau. Nếu cả 4 datastore là LUN trên cùng một RAID controller/array, lỗi controller sẽ làm mất cả 3 OSD cùng lúc → mất dữ liệu Ceph dù replica 3.
+
+Lệnh **read-only** cần chạy trên ESXi (SSH) để xác minh:
+
+```bash
+esxcli storage vmfs extent list                 # datastore → device (naa.*) + partition
+esxcli storage core device list                 # Is SSD, Model, Size, Is Local, Queue depth
+esxcli storage core adapter list                # controller (RAID/HBA) mỗi device
+esxcli network nic list                         # tốc độ NIC vật lý
+esxtop                                          # %RDY CPU, DAVG/KAVG/GAVG latency đĩa (chụp ~5 phút giờ cao điểm)
+vim-cmd vmsvc/getallvms                         # 13 VM, tổng vCPU/RAM
+```
+
+Đồng thời cần biết **dung lượng provisioned** của từng datastore (thin provisioning có thể làm "available" giảm theo thời gian).
+
+---
+
+## 5. Ma trận tương thích (nguồn chính thức)
+
+Nguồn: [Rook Maintenance and Support](https://rook.io/docs/rook/latest-release/Getting-Started/maintenance-and-support/), [Rook Prerequisites](https://rook.io/docs/rook/latest-release/Getting-Started/Prerequisites/prerequisites/), [Rook releases](https://github.com/rook/rook/releases), [Cilium K8s compatibility](https://docs.cilium.io/en/stable/network/kubernetes/compatibility/), Helm repo `https://charts.rook.io/release` và `https://ceph.github.io/ceph-csi-operator`.
+
+| Thành phần | Hiện tại / đề xuất | Yêu cầu chính thức | Kết luận |
+|-----------|--------------------|--------------------|----------|
+| Rook | **Đề xuất v1.21.4** (phát hành 2026-12-09, mới nhất) | Chỉ 2 minor mới nhất được bảo trì: 1.21, 1.20 | OK. Không dùng 1.18 (hết bảo trì) |
+| Kubernetes | v1.34.12 | Rook 1.21: v1.32–v1.37 | OK |
+| Ceph | **Đề xuất v20.2.4 Tentacle** (mặc định của chart 1.21.4) | Rook 1.21: Squid v19.2.0+, Tentacle v20.2.1+; **tránh v20.2.0** (lỗi hỏng dữ liệu khi bật read affinity) | OK; phương án bảo thủ: Squid v19.2.x |
+| Ceph-CSI | Rook 1.21 triển khai CSI qua **ceph-csi-operator** (subchart `ceph-csi-operator` 1.1.0 trong `rook-ceph` v1.21.4) + chart **`ceph-csi-drivers`** (1.1.x) | Rook 1.21 không còn tự đặt image CSI mặc định | Kiến trúc khác Rook ≤1.18; cần chốt cặp version operator/drivers ở Phase 5 **[CX]** |
+| Kernel | 6.8.0 | RBD module; msgr2 bắt buộc mặc định từ Rook 1.21 → kernel ≥ 5.11; CephFS quota ≥ 4.17; RBD features nâng cao ≥ 5.4 | OK. `modprobe rbd`/`ceph` sẽ kiểm tra trên node mới |
+| udev, lvm2 | Chưa kiểm tra trên node mới | udev bắt buộc; lvm2 cần khi mã hoá/metadata device/`osdsPerDevice>1`, khuyến nghị cài | Cài trong Ansible role |
+| containerd | 2.2.1, cgroup systemd | Không có ràng buộc version; Rook cảnh báo `LimitNOFILE` quá thấp gây mon mất quorum | Kiểm tra unit containerd trên node mới |
+| Cilium | v1.16.0 | Bản stable 1.20.x test K8s 1.33–1.36; 1.16 đã EOL | **Rủi ro nền tảng**, không chặn Rook. Đề xuất track nâng Cilium riêng |
+| Argo CD | v3.5.3 | Multi-source, custom Lua health check qua `argocd-cm` | OK |
+| Prometheus Operator | v0.88.1 | ServiceMonitor/PrometheusRule `monitoring.coreos.com/v1` | OK |
+| Snapshot | Chưa có | Cần external-snapshotter CRD + snapshot-controller tương thích K8s 1.34 | **Prerequisite**, chốt version ở Phase 5 **[CX]** |
+| Helm chart tag | `rook-ceph` hiển thị cả `1.21.4` (index) và `v1.21.4` (Chart.yaml); `rook-ceph-cluster` là `v1.21.4` | Từ 1.21, chart OCI bỏ tiền tố `v` | Chốt chính xác `targetRevision` bằng `helm template` trước khi commit |
+
+Không dùng tag `latest` hoặc tag chung như `v20`: pin `quay.io/ceph/ceph:v20.2.4` (hoặc tag build có ngày `v20.2.4-YYYYMMDD`).
+
+---
+
+## 6. Dung lượng Ceph so với nhu cầu
+
+Công thức: khả dụng = raw / 3 (replica 3). Ceph mặc định `nearfull 0.85`, `backfillfull 0.90`, `full 0.95`. Với đúng 3 host và `failureDomain: host`, khi mất 1 host Ceph **không có chỗ để tái tạo bản sao thứ 3** → cluster chạy degraded (vẫn đọc/ghi với `min_size 2`) cho tới khi host trở lại; vì vậy không cần chừa "một host" dung lượng, nhưng cần chừa cho tăng trưởng và recovery.
+
+| Cấu hình | Raw | Khả dụng lý thuyết | Ngưỡng nearfull (85%) | Nên vận hành tối đa (70%) |
+|----------|----:|-------------------:|----------------------:|--------------------------:|
+| 3 × 200 GB | 600 GB | 200 GB | 170 GB | **~140 GB** |
+| 3 × 150 GB | 450 GB | 150 GB | 127 GB | **~105 GB** |
+
+So với nhu cầu:
+
+- Dữ liệu NFS thực tế 255 GiB > 140 GB → **không chuyển toàn bộ**.
+- Nhóm ứng viên phù hợp dung lượng (cấp phát ~90 GiB, dữ liệu thật dự kiến nhỏ hơn): PostgreSQL, Vault, Harbor DB/Redis/jobservice, RabbitMQ, Redis, Jenkins, Grafana, Alertmanager.
+- Nhóm **ở lại NFS** cho đến khi mở rộng: MinIO (200Gi), Elasticsearch (50Gi), Kafka (60Gi), Harbor registry (30Gi), Prometheus (20Gi), Ollama models (20Gi).
+- Workload tương lai (Wazuh Indexer, OpenSearch, MongoDB, Vector DB) cần capacity plan riêng; với 140 GB gần như chắc chắn phải mở rộng (thêm OSD/disk) trước khi đưa lên.
+
+Ghi chú: dữ liệu theo PVC cần `du` trên NFS server để chốt danh sách ở Phase 10.
+
+---
+
+## 7. Đánh giá RAM 8 GB / storage node (sơ bộ, chốt ở Phase 1)
+
+Ước tính cho mỗi storage node ở trạng thái recovery (giá trị limit/target, theo khuyến nghị mẫu của Rook):
+
+| Thành phần | Mỗi node | Ghi chú |
+|-----------|---------:|---------|
+| OSD (1 × SSD) | 4 GiB | `osd_memory_target` mặc định 4 GiB; < 2 GiB dễ chậm/OOM khi recovery |
+| MON | 1–2 GiB | 3 MON, mỗi node một |
+| MGR | 0.5–1 GiB | 2 MGR trên 2/3 node |
+| MDS (nếu CephFS) | 1–2 GiB | active + standby trên 2/3 node |
+| CSI node plugin RBD + CephFS, crash collector, exporter | ~0.5 GiB | |
+| Cilium agent + envoy, kube-proxy, node-exporter, fluent-bit, csi-nfs-node | ~0.7–1 GiB | DaemonSet hiện có |
+| OS, kubelet, containerd, page cache tối thiểu | ~1–1.5 GiB | Hiện **không** có `systemReserved/kubeReserved` |
+| **Tổng** | **~9–12 GiB** | |
+
+→ **8 GB không đủ** (OSD/MON có nguy cơ OOMKilled đúng lúc recovery). Tối thiểu **12 GB**, khuyến nghị **16 GB**, kèm **memory reservation 100%** trên ESXi cho 3 VM này (tránh ballooning/swap của hypervisor làm treo OSD, đồng thời không tạo file `.vswp` chiếm datastore). Host còn 131.88 GB trống nên +48 GB vẫn để lại ~84 GB.
+
+CPU: 4 vCPU/node đủ cho 1 OSD SSD + MON/MGR/MDS ở quy mô lab. Rủi ro là **overcommit CPU** (36 vCPU K8s + 12 mới + các VM khác trên 36 thread) → cần đo `%RDY` bằng `esxtop`.
+
+OS disk 40 GB: chứa `/var/lib/rook` (RocksDB của MON, có thể phình vài–vài chục GB khi cluster unhealthy lâu), image Ceph (~1.5 GB) và image hệ thống. Đề xuất **50–60 GB** nếu datastore cho phép; tối thiểu giữ 40 GB và cảnh báo `mon_data_avail_warn` (30%).
+
+---
+
+## 8. Datastore placement sau khi tạo VM
+
+Giả định mỗi VM: OS disk 40 GB + data disk thick provisioned (Ceph không nên nằm trên thin disk — datastore đầy sẽ làm VM bị pause). Ngưỡng an toàn đề xuất: **≥ 20% trống** mỗi datastore.
+
+| Phương án | datastore1 (617) | datastore3 (745) | datastore4 (953.75) | Đánh giá |
+|-----------|-----------------:|-----------------:|--------------------:|----------|
+| A. 200 GB data, RAM 8 GB, không reservation (.vswp 8 GB) | 91.4 GB (14.8%) | 228.3 GB (30.6%) | 150.0 GB (15.7%) | ds1, ds4 dưới ngưỡng |
+| A'. 200 GB data, reservation 100% (không .vswp) | 99.4 GB (16.1%) | 236.3 GB (31.7%) | 158.0 GB (16.6%) | ds1, ds4 vẫn dưới ngưỡng |
+| **B. 150 GB data, reservation 100%** | 149.4 GB (24.2%) | 286.3 GB (38.4%) | 208.0 GB (21.8%) | **Đạt ngưỡng**; Ceph khả dụng ~150 GB |
+| C. 200 GB data trên ds3 cho storage02, ds1/ds4 giữ 200 GB nhưng OS disk của storage01/03 đặt ở ds3 | 139.4 GB (22.6%) | 156.3 GB (21.0%) | 198.0 GB (20.8%) | Đạt ngưỡng, giữ 600 GB raw; nhưng ds3 gánh I/O OS của 3 VM |
+
+Khuyến nghị sơ bộ: **B** (an toàn nhất, dễ mở rộng sau bằng cách tăng kích thước VMDK/thêm OSD khi có datastore mới) hoặc **C** (giữ 600 GB raw). Quyết định cuối phụ thuộc kết quả `esxcli` (loại đĩa, ánh xạ vật lý, latency) và provisioned capacity.
+
+---
+
+## 9. Rủi ro
+
+| # | Rủi ro | Mức | Giảm thiểu |
+|---|--------|-----|-----------|
+| R1 | Một host ESXi, một NIC: lỗi host/NIC/nguồn làm mất toàn bộ cụm K8s lẫn Ceph | Cao | Ghi rõ trong HLD; backup ra ngoài host (NFS server nếu là máy vật lý khác **[CX]**, hoặc S3 ngoài) |
+| R2 | Datastore cùng RAID/controller → lỗi đồng thời 3 OSD | Cao | Xác minh `esxcli`; nếu chung, coi Ceph chỉ bảo vệ lỗi VM/OS, backup là bắt buộc |
+| R3 | Ceph khả dụng (~105–140 GB) < dữ liệu NFS (255 GiB) | Cao | Migration có chọn lọc; capacity gate trước mỗi đợt |
+| R4 | RAM 8 GB → OSD/MON OOM khi recovery | Cao | 12–16 GB + reservation 100% |
+| R5 | datastore1/4 còn < 20% trống với phương án 200 GB | Trung bình | Phương án B hoặc C |
+| R6 | Auto-sync `platform-app-of-apps-dev-k8s`: file chưa commit trong `applications/platform/` sẽ tự triển khai Rook lên worker ứng dụng nếu bị push | Cao | Gỡ các file đó (mục 11); đặt Rook vào group `storage` riêng, chưa auto-sync |
+| R7 | Cilium 1.16.0 EOL, chưa test với K8s 1.34; cilium-agent master restart 91 lần | Trung bình | Track nâng Cilium riêng; điều tra restart trước khi thêm node |
+| R8 | Không có `systemReserved/kubeReserved`, eviction memory 100Mi | Trung bình | Cấu hình reservation cho storage node qua kubelet config (chỉ node mới) |
+| R9 | Không có backup/snapshot tự động; NFS đã dùng 65% | Cao | Backup NFS trước mọi migration; triển khai snapshot-controller; Velero/backup ứng dụng ở Phase 10/backup guide |
+| R10 | Ceph traffic đi qua VXLAN của Cilium (CPU overhead, MTU) | Trung bình | Phase 1 so sánh pod network vs `network.provider: host` |
+| R11 | Overcommit CPU trên host | Trung bình | Đo `%RDY`; cân nhắc CPU reservation nhỏ cho storage VM |
+| R12 | Instana agent không chạy trên storage node có taint | Thấp | Thêm toleration nếu cần giám sát Instana |
+| R13 | kubectl client 1.32 lệch 2 minor với server | Thấp | Nâng kubectl 1.34 trên máy vận hành |
+| R14 | Workload tương lai (Wazuh/OpenSearch/Vector DB) vượt dung lượng | Cao | Capacity plan riêng trước khi onboard |
+
+---
+
+## 10. Prerequisites trước Phase 1–5
+
+1. Kết quả `esxcli`/`esxtop` mục 4 (loại đĩa, ánh xạ vật lý, latency, NIC speed, tổng vCPU, provisioned capacity).
+2. `du -sh /shares/registry/*/*` trên NFS server (read-only) và xác nhận NFS server là VM trên cùng ESXi hay máy vật lý riêng.
+3. Thông tin mạng cho 3 VM: hostname, IP tĩnh, gateway, DNS, NTP, port group; có vCenter hay chỉ ESXi; tên golden template (nếu có).
+4. Chốt RAM (12/16 GB), data disk (phương án B/C), OS disk (40/50/60 GB).
+5. Control node chạy Ansible (Linux/WSL) có SSH tới 3 VM và tới `npd-master` (để tạo join command, không lưu token).
+6. Gỡ các file Rook chưa commit (mục 11).
+7. Đồng ý đặt Rook vào group GitOps mới `storage` với auto-sync **tắt** ở giai đoạn đầu.
+
+---
+
+## 11. Artefact chưa commit từ lần làm việc trước
+
+`git status` của `cloud-native-platform` cho thấy các thay đổi chưa commit, tạo ở phiên trước với giả định khác (OSD trên worker ứng dụng):
+
+| File | Xung đột với yêu cầu hiện tại |
+|------|-------------------------------|
+| `environments/dev-k8s/argocd/applications/platform/rook-ceph-operator.yaml` | Rook v1.18 (hết bảo trì), values CSI kiểu cũ (Rook 1.21 dùng ceph-csi-operator); nằm trong thư mục đang auto-sync |
+| `environments/dev-k8s/argocd/applications/platform/rook-ceph-cluster.yaml` | `useAllNodes: true` + `deviceFilter: ^sdb$` (cấm giả định `/dev/sdb`), OSD trên `npd-worker01/03/04/05`, đặt `ceph-block` làm ứng viên default |
+| `environments/dev-k8s/scripts/rook-ceph-node-prep.sh` | Có chế độ `--wipe` (sgdisk/dd) — trái quy tắc không tự động xoá đĩa |
+| `environments/dev-k8s/scripts/migrate-pvc-nfs-to-ceph.sh` | Có `--precopy` rsync khi ứng dụng đang chạy (trái quy tắc với MinIO/DB) |
+| `environments/dev-k8s/ROOK-CEPH-MIGRATION-PLAN.md` | Kế hoạch đổi default StorageClass, chuyển toàn bộ 470 GiB |
+| `environments/dev-k8s/manifests/test/test-pvc-ceph.yaml` | Dùng tên SC `ceph-block` (thiết kế mới là `ceph-rbd`) |
+| `environments/dev-k8s/appproject.yaml`, `README.md` (modified) | Thêm repo Rook v1.18 và mô tả các file trên |
+
+Đề xuất: **khôi phục/xoá toàn bộ các thay đổi này** (`git checkout -- appproject.yaml README.md` và xoá 6 file mới) trước khi bắt đầu Phase 1; nội dung hữu ích sẽ được viết lại đúng yêu cầu ở các phase sau. Chỉ thực hiện khi được phê duyệt.
+
+**Đã thực hiện (2026-12-19, sau phê duyệt)**: đã revert 2 file và xoá 6 file; `git status` chỉ còn `docs/rook-ceph/`.
+
+---
+
+## 12. Kế hoạch triển khai đề xuất
+
+Vị trí file theo convention repo (cần xác nhận):
+
+```text
+cloud-native-platform/
+├── docs/rook-ceph/                                   # 00–13 + diagrams/ (tiếng Việt)
+├── infrastructure/ansible/storage-nodes/             # mới: inventory, roles, playbooks (Phase 3–4)
+└── phase9-gitops-platform/environments/dev-k8s/
+    ├── argocd/applications/storage-app-of-apps.yaml  # group mới, KHÔNG automated ban đầu
+    ├── argocd/applications/storage/                  # Application cho từng lớp (wave)
+    ├── manifests/rook-ceph/{pools,filesystems,storageclasses,snapshots,monitoring,tests}/
+    ├── values/rook-ceph/values-{operator,cluster,csi-drivers}.yaml
+    └── scripts/rook-ceph/{preflight,validate-disks,validate-cluster,storage-benchmark,capacity-report}.sh
+```
+
+Lưu ý: root `argocd/app-of-apps.yaml` include `*-app-of-apps.yaml` — hiện **chưa** được apply, nhưng nếu sau này apply thì `storage-app-of-apps.yaml` sẽ tự được nhận. Thiết kế Phase 9 sẽ tính tới điểm này.
+
+| Phase | Nội dung chính | Deliverable | Gate phê duyệt |
+|-------|----------------|-------------|----------------|
+| 1 Architecture | HLD/LLD, Mermaid + draw.io (before/after), sizing, placement, network (pod vs host network), failure domain, security (namespace PSA privileged, NetworkPolicy), monitoring, backup | `01`–`03` docs, `diagrams/` | Chốt RAM, disk, version, network |
+| 2 VM provisioning | (Loại khỏi phạm vi theo yêu cầu) — chỉ hướng dẫn tạo VM thủ công: 2 VMDK, thick provision, reservation, `disk.EnableUUID=TRUE` để có `/dev/disk/by-id` ổn định | `04-vmware-provisioning.md` | Người vận hành tạo VM |
+| 3 Bootstrap | Ansible idempotent, check mode, inventory riêng chỉ chứa 3 storage node: hostname, DNS/NTP, swap off, modules/sysctl, containerd 2.2.x (systemd cgroup), kubeadm/kubelet/kubectl **1.34.12** (pin + hold), lvm2/udev, disk validation read-only (`lsblk/blkid/findmnt/pvs/vgs/lvs/wipefs -n`), join bằng token tạo tại chỗ (`no_log`), kiểm tra Cilium | `infrastructure/ansible/storage-nodes/`, `05-worker-bootstrap.md` | Disk validation pass trên cả 3 node |
+| 4 Scheduling | Label `node-role.kubernetes.io/storage=true`, `storage=ceph`, `workload=storage`; taint `dedicated=storage:NoSchedule`; kubelet `systemReserved/kubeReserved` cho node mới; xác minh toleration DaemonSet | Ansible task + doc | Kiểm tra không có pod ứng dụng nào bị dời |
+| 5 Rook-Ceph | Rook v1.21.4 + ceph-csi-operator/drivers + CephCluster Ceph v20.2.4, explicit `nodes[].devices[]` theo `/dev/disk/by-id/...` đã xác minh, `useAllNodes/useAllDevices: false`, mon 3/mgr 2/mds 1+1, dashboard nội bộ, toolbox; snapshot-controller | `values/rook-ceph/`, `manifests/rook-ceph/`, `06-*.md` | `helm template` + dry-run; phê duyệt `kubectl apply`/sync |
+| 6 StorageClasses | `ceph-rbd` (Retain), `ceph-filesystem` (Retain), `ceph-rbd-test` (Delete); VolumeSnapshotClass RBD + CephFS; **không** đổi default, **không** xoá `nfs-csi` | `07-storageclasses.md` | |
+| 7 Validation | Script kiểm tra health/quorum/PG, PVC RWO/RWX, expansion, snapshot/restore, reschedule, fio giới hạn (`--rate_iops`, runtime ngắn) trên PVC test; failure test từng bước sau xác nhận | `scripts/rook-ceph/*`, `manifests/rook-ceph/tests/`, `08-validation.md` | HEALTH_OK; người vận hành duyệt từng failure test |
+| 8 Monitoring | ServiceMonitor + PrometheusRule (dùng Prometheus hiện có), alert 70/80/85% đối chiếu nearfull/backfillfull/full thực tế, dashboard Grafana qua ConfigMap sidecar | `09-monitoring.md`, `10-troubleshooting.md` | |
+| 9 GitOps | Group `storage`, sync wave + custom Lua health check cho `CephCluster`/`CephBlockPool`/`CephFilesystem`, `prune: false`, không `cleanupPolicy`, annotation chống xoá (`argocd.argoproj.io/sync-options: Delete=false`), Prune/Delete chỉ thủ công | Applications + AppProject | Phê duyệt bật auto-sync |
+| 10 Migration plan | Inventory chi tiết (cần `du`), chiến lược theo loại workload (DB native dump/replication, MinIO `mc mirror`, OpenSearch snapshot, Jenkins quiesce + rsync + checksum), capacity gate, rollback, acceptance | `11`–`13` docs | Không thực thi migration |
+
+---
+
+## 13. Cần xác nhận trước khi sang Phase 1
+
+1. Cả 4 datastore là SSD? Kết quả `esxcli` về ánh xạ vật lý/RAID và latency.
+2. RAM storage node: 12 GB hay 16 GB (khuyến nghị 16 GB + reservation 100%).
+3. Data disk/placement: phương án B (3 × 150 GB) hay C (3 × 200 GB, dời OS disk storage01/03 sang datastore3), OS disk 40/50/60 GB.
+4. Phiên bản: Rook v1.21.4 + Ceph v20.2.4 Tentacle (khuyến nghị) hay Ceph v19.2.x Squid.
+5. Hostname: giữ `npd-storage01..03` hay theo convention hiện tại `npd-storage01..03`; IP tĩnh, gateway, DNS, NTP, port group; vCenter hay ESXi đơn; golden template.
+6. NFS server 10.100.1.180 là VM trên cùng ESXi hay máy riêng (quyết định nơi chứa backup).
+7. Đồng ý gỡ các file Rook chưa commit (mục 11).
+8. Vị trí Ansible: `cloud-native-platform/infrastructure/ansible/storage-nodes/`.
+9. Có cần Instana agent trên storage node không.
+10. Cilium 1.16.0: chấp nhận rủi ro và nâng cấp ở track riêng, hay nâng trước khi thêm storage node.
+
+---
+
+## 14. Nhật ký quyết định
+
+| Ngày | Quyết định | Hệ quả |
+|------|-----------|--------|
+| 2026-12-19 | Gỡ các file Rook chưa commit (mục 11) | Đã thực hiện |
+| 2026-12-19 | RAM storage VM **giữ 8 GB**, người vận hành chấp nhận rủi ro | Phase 1 thiết kế resource chặt, MDS standby nguội, tiêu chí bắt buộc nâng RAM (xem `03-resource-sizing.md`) |
+| 2026-12-19 | Phương án **B**: data disk 3 × 150 GB, mỗi VM nằm trọn trên datastore1/3/4 | Raw 450 GB, khả dụng ~150 GB, vận hành tối đa ~105 GB |
+| 2026-12-19 | Rook v1.21.4 + **Ceph v20.2.4 Tentacle** | Pin image, không dùng tag chung |
+| 2026-12-19 | Phê duyệt bắt đầu Phase 1 (chỉ tài liệu) | |
+| 2026-12-19 | Phê duyệt Phase 1; Phase 2 (Terraform) không dùng | Chuyển sang Phase 3 |
+| 2026-12-19 | Tên node **`npd-storage01..03`** | Đã cập nhật HLD, LLD, sơ đồ |
+| 2026-12-19 | Ansible tại `cloud-native-platform/infrastructure/ansible/storage-nodes/` | Xem `05-worker-bootstrap.md` |
+| 2026-12-19 | Mạng Ceph: **host network** | Không đổi được sau khi tạo cụm; firewall host làm ở Phase 5 |
+| 2026-12-19 | **Hoãn CephFS** (chỉ RBD giai đoạn đầu) | Không chạy MDS → tiết kiệm ~0.5–1 GiB RAM trên 2 node |
+| 2026-12-19 | Duyệt code Ansible Phase 3; chờ VM và thông tin IP/DNS/NTP để chạy discover + preflight | Chưa chạy lên máy nào |
+
+Các mục 13.1, 13.5, 13.6, 13.8, 13.9, 13.10 vẫn đang chờ thông tin.
