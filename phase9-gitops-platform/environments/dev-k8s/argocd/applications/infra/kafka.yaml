@@ -29,16 +29,11 @@ spec:
           securityContext:
             fsGroup: 1001
             fsGroupChangePolicy: OnRootMismatch
-          # NFS -> Ceph (docs/rook-ceph/11-migration.md section 12): volume 1 on ceph-rbd holds the KRaft
-          # metadata log; Cruise Control remove-disks then empties volume 0 before it is dropped.
+          # Data and KRaft metadata on ceph-rbd (docs/rook-ceph/11-migration.md section 12). Volume 0 (nfs-csi)
+          # was emptied by Cruise Control remove-disks and dropped; its PVCs data-0-* are kept for rollback.
           # deleteClaim stays false: dropping a volume must never delete its PVC.
           storage:
             volumes:
-              - id: 0
-                type: persistent-claim
-                size: 20Gi
-                class: nfs-csi
-                deleteClaim: false
               - id: 1
                 type: persistent-claim
                 size: 20Gi
@@ -46,12 +41,12 @@ spec:
                 deleteClaim: false
                 kraftMetadata: shared
         cruiseControl:
-          enabled: true
+          enabled: false
         kafka:
           config:
             # Keep moved partition dirs (*-delete) for 7 days instead of 60 s: deleting them on NFS while the
             # broker runs hits .nfs* silly-rename files and takes the whole log dir offline (section 12.4).
-            # Remove together with volume 0 (commit B2).
+            # Remove only after volume 0 is unmounted from every broker (commit B3).
             log.segment.delete.delay.ms: "604800000"
   destination:
     server: https://kubernetes.default.svc

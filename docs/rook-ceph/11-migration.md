@@ -506,3 +506,14 @@ Xoá `KafkaRebalance` `wave7-remove-nfs-disks` (chỉ là CR, không xoá dữ l
 **Lần thử broker 0 (17:11Z):** dời được 6/58 partition rồi `data-0` của broker 0 lại offline sau ~70 s (lúc xoá thư mục `*-delete` đầu tiên). Hai broker còn lại không ảnh hưởng, nhưng mỗi vòng chỉ dời ~6 partition → ~30 vòng restart cho cả cụm.
 
 **Bổ sung — hoãn xoá thư mục cũ:** mã nguồn Kafka 3.9 (`LogManager.deleteLogs`) xoá thư mục `*-delete` sau `currentDefaultConfig.fileDeleteDelayMs`, lấy từ cấu hình broker `log.segment.delete.delay.ms` (cập nhật động, không cần restart). Đặt `log.segment.delete.delay.ms: "604800000"` (7 ngày) trong `kafka.config` của Application `infra-kafka` → Kafka chỉ đổi tên thư mục cũ, không xoá trên NFS khi đang chạy. Thư mục `*-delete` nằm lại trên PVC NFS volume 0 (giữ nguyên vì `deleteClaim: false`) và được bỏ cùng volume 0 ở commit B2; commit B2 cũng bỏ cấu hình này. Tác dụng phụ: segment hết hạn retention cũng chờ 7 ngày mới xoá (dữ liệu Kafka ~100M/broker, không đáng kể).
+
+**Kết quả (2026-12-20):** Strimzi cập nhật động cả 3 broker (không restart). Broker 0 (51 lần dời, 17:23–17:32Z), broker 1, broker 2 (58 lần dời mỗi broker, xong 18:01Z): `data-0` còn 0 partition, `data-1` 130 partition, thư mục `*-delete` nằm lại trên `data-0`, 0 file `.nfs*`, 0 log dir offline, under-replicated 0 suốt quá trình (~6 partition/phút).
+
+**Bỏ volume 0 — tách hai commit:**
+
+| Commit | Thay đổi | Lý do |
+|--------|----------|-------|
+| B2 | `volumes` chỉ còn id 1, `cruiseControl.enabled: false`; giữ `log.segment.delete.delay.ms` | Strimzi rolling từng node, pod mới không gắn `data-0` |
+| B3 | Bỏ `log.segment.delete.delay.ms` (cập nhật động) | Chỉ sau khi `data-0` không còn gắn trên broker nào; nếu bỏ sớm, broker đang gắn `data-0` sẽ xoá thư mục `*-delete` trên NFS sau 60 s và offline lại |
+
+Trước B2: xoá 3 `KafkaRebalance` (Cruise Control tắt thì CR không còn ý nghĩa). PVC `data-0-npd-kafka-dual-role-*` (NFS, gồm cả thư mục `*-delete`) giữ lại để rollback, dọn ở bước quyết định cuối cùng về NFS.
