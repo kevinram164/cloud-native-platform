@@ -1,6 +1,6 @@
 # Phase 9 — Migrate dữ liệu ứng dụng từ NFS sang Ceph
 
-> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**.
+> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**. Đợt 4 (RabbitMQ, Vault) **đang chuẩn bị (mục 8)**; đợt 5–8 xem mục 9.
 > Tiền đề: Phase 7 và 8 đóng, Ceph `HEALTH_OK`, alert dung lượng `CephOSDUsageHigh` (70%) đang chạy.
 
 ## 1. WHY
@@ -330,3 +330,47 @@ PVC NFS cũ do StatefulSet tạo (không nằm trong Git) → không cần annot
 ### 7.4 Rollback
 
 Trước bước 6: bỏ `replicas: 0` (`kubectl patch … '{"spec":{"replicas":1}}'`) + commit C → Prometheus chạy lại trên PVC NFS. Sau bước 6: revert commit B, Sync → operator tạo lại StatefulSet với template cũ, gắn PVC NFS (thiếu metrics từ lúc cutover).
+
+## 8. Đợt 4 — RabbitMQ, Vault
+
+### 8.1 WHY và ảnh hưởng
+
+Hai ứng dụng một replica, dữ liệu nhỏ → copy nguyên khối như đợt 1. RabbitMQ dừng: producer/consumer (banking, npd-shop…) mất kết nối AMQP vài phút, message đã persist giữ nguyên. Vault dừng: Agent Injector không render được secret cho **pod mới** (pod đang chạy không ảnh hưởng); sau khi chạy lại Vault ở trạng thái **sealed** → người dùng unseal (3/5 key, không ghi vào chat/Git/log).
+
+### 8.2 WHAT
+
+| | NFS (nguồn) | Ceph (đích, `wave4-rabbitmq-vault-pvcs.yaml`) | Cách trỏ |
+|--|-------------|-------------|----------|
+| RabbitMQ | `rabbit/rabbitmq-data` (khai báo trong `manifests/rabbitmq/rabbitmq.yaml`) | `rabbitmq-data-ceph` 8Gi | Đổi `claimName`, bỏ PVC NFS khỏi Git (annotation `IgnoreExtraneous` + `Prune=false` trước) |
+| Vault | `vault/data-vault-0` (volumeClaimTemplate của chart) | `vault-data-ceph` 2Gi | Chart không có `existingClaim` → `dataStorage.enabled: false` + `server.volumes`/`server.volumeMounts` mount `vault-data-ceph` vào `/vault/data`. StatefulSet mất `volumeClaimTemplates` (immutable) → xoá StatefulSet trước Sync (như Harbor) |
+
+### 8.3 HOW
+
+| Bước | Việc |
+|------|------|
+| 0 | Mốc: RabbitMQ `rabbitmqctl list_queues name messages` + `list_users`; Vault `vault status` (Initialized, Sealed=false), `du` |
+| 1 | Commit A: comment `automated` trong `infra/rabbitmq.yaml`, `platform/vault.yaml`; refresh app cha, kiểm `automated=` rỗng |
+| 2 | Apply PVC (dry-run trước) |
+| 3 | RabbitMQ: `kubectl -n rabbit scale sts rabbitmq --replicas=0` → copy → annotate `rabbitmq-data` → commit B → kiểm App Diff → Sync → validation |
+| 4 | Vault: `kubectl -n vault delete sts vault` (PVC giữ) → copy `data-vault-0` → `vault-data-ceph` → commit B → kiểm App Diff → Sync → unseal → validation |
+| 5 | Commit C (bật lại `automated` cả hai), xoá Job copy |
+
+### 8.4 Acceptance criteria
+
+- RabbitMQ: pod mount `rabbitmq-data-ceph`, cùng danh sách queue/user và số message như mốc, app kết nối lại.
+- Vault: pod mount `vault-data-ceph`, `vault status` Sealed=false, đọc được `secret/rabbitmq/admin` (chỉ kiểm metadata, không in giá trị), pod mới có annotation inject khởi động được.
+
+### 8.5 Rollback
+
+RabbitMQ: revert commit B, Sync → StatefulSet gắn lại `rabbitmq-data` (message mới sau cutover mất). Vault: revert commit B, xoá StatefulSet, Sync → StatefulSet tạo lại với template cũ, gắn lại `data-vault-0` (PVC còn nguyên) → unseal.
+
+## 9. Kế hoạch các đợt còn lại (người dùng duyệt 2026-12-20)
+
+| Đợt | Ứng dụng | Cách | Ghi chú |
+|-----|----------|------|---------|
+| 5 | PostgreSQL (`postgres-ha`, banking/kong…) | Primary: copy → `primary.persistence.existingClaim`; read replica: PVC Ceph rỗng qua `readReplicas.persistence.existingClaim`, tự `pg_basebackup` từ primary. Xoá 2 StatefulSet trước Sync | Thực tế ~3.8 GB mỗi PVC (NFS không giới hạn 1Gi) → PVC Ceph 10Gi |
+| 6 | Redis (`redis-ha`, Sentinel ×3) | **Ngoại lệ được duyệt**: tên template `redis-data` cố định trong chart → đổi `storageClass` + xoá StatefulSet (`--cascade=orphan`), rồi từng pod (replica trước, master cuối sau failover): xoá PVC NFS (`Retain` → PV + dữ liệu NFS giữ lại) + xoá pod → PVC mới trên Ceph, pod full-sync từ master | Không copy; luôn còn 2/3 node chạy |
+| 7 | Kafka (Strimzi 0.46.1, KRaft ×3) | Online: `deleteClaim: false` → thêm JBOD volume `id: 1` `ceph-rbd` → chuyển `kraftMetadata` sang volume 1 → bật tạm Cruise Control, `KafkaRebalance` mode `remove-disks` → bỏ volume 0 khỏi CR | Rolling, RF=3/min ISR 2; PVC `data-0-*` giữ lại |
+| 8 | Elasticsearch (ECK) | Thêm nodeSet mới `ceph-rbd`, ECK dời shard, bỏ nodeSet cũ | Chờ index cũ hết hạn (~12-30) để vừa capacity (< 70%) |
+
+MinIO ngoài phạm vi (người dùng quyết định).
