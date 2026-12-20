@@ -1,6 +1,6 @@
 # Phase 9 — Migrate dữ liệu ứng dụng từ NFS sang Ceph
 
-> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**. Đợt 4 (RabbitMQ, Vault) **đang chuẩn bị (mục 8)**; đợt 5–8 xem mục 9.
+> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**. Đợt 4 (RabbitMQ, Vault) **đã chạy trên Ceph 2026-12-20 (mục 8)**; đợt 5–8 xem mục 9.
 > Tiền đề: Phase 7 và 8 đóng, Ceph `HEALTH_OK`, alert dung lượng `CephOSDUsageHigh` (70%) đang chạy.
 
 ## 1. WHY
@@ -365,6 +365,12 @@ Mốc 2026-12-20: RabbitMQ 4 queue (`account/transfer/auth/notification.requests
 ### 8.5 Rollback
 
 RabbitMQ: revert commit B, Sync → StatefulSet gắn lại `rabbitmq-data` (message mới sau cutover mất). Vault: revert commit B, xoá StatefulSet, Sync → StatefulSet tạo lại với template cũ, gắn lại `data-vault-0` (PVC còn nguyên) → unseal.
+
+### 8.6 Kết quả (2026-12-20)
+
+Copy `VERIFY_OK` (RabbitMQ 61 entries/248K, Vault 339 entries/1.3M). RabbitMQ khởi động lại trong ~15 s trên `/dev/rbd2`, 4 queue + user `banking` khớp mốc, client banking kết nối lại ngay. Vault trên `/dev/rbd0`, unseal xong, Sealed=false. Downtime tổng ~10 phút.
+
+`platform-vault` còn OutOfSync ở `MutatingWebhookConfiguration/vault-agent-injector-cfg`: chart render `caBundle: ""`, injector tự điền lúc chạy — lệch có từ trước, không do migration. Commit C thêm `ignoreDifferences` (`.webhooks[].clientConfig.caBundle`) + `RespectIgnoreDifferences=true` để selfHeal không xoá `caBundle`.
 
 ## 9. Kế hoạch các đợt còn lại (người dùng duyệt 2026-12-20)
 

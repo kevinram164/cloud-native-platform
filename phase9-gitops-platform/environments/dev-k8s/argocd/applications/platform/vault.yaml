@@ -74,10 +74,16 @@ spec:
     server: https://kubernetes.default.svc
     namespace: vault
   syncPolicy:
-    # Auto-sync paused for the NFS -> Ceph migration (docs/rook-ceph/11-migration.md section 8).
-    # Restore after cutover:
-    # automated:
-    #   prune: false
-    #   selfHeal: true
+    automated:
+      prune: false
+      selfHeal: true
     syncOptions:
       - CreateNamespace=true
+      - RespectIgnoreDifferences=true
+  # The chart renders caBundle "" and the injector fills it at runtime: without this, selfHeal blanks it.
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      name: vault-agent-injector-cfg
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle
