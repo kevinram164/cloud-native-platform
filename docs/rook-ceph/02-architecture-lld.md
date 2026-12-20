@@ -63,7 +63,7 @@ Bất kỳ tiêu chí nào sai → **dừng**, không wipe tự động, báo ng
 | kubeadm / kubelet / kubectl | **1.34.12**, `apt-mark hold` | API server v1.34.12 |
 | Swap | Tắt (`failSwapOn: true` như node hiện có) | kubelet configz |
 | Kernel module | `rbd`, `ceph`, `overlay`, `br_netfilter` (nạp khi boot) | Rook prerequisites |
-| Gói | `lvm2`, `udev` (chạy), `chrony` (ban đầu dùng `systemd-timesyncd` như node hiện có; 2026-12-19 Ceph báo `MON_CLOCK_SKEW` 56–72 ms nên storage node chuyển sang chrony qua `playbooks/time-sync.yml`; node ứng dụng giữ timesyncd), `open-vm-tools`, `nfs-common` (để `csi-nfs-node` hoạt động) | Rook prerequisites |
+| Gói | `lvm2`, `udev` (chạy), `chrony` (ban đầu dùng `systemd-timesyncd` như node hiện có; 2026-12-19 Ceph báo `MON_CLOCK_SKEW` 56–72 ms nên storage node chuyển sang chrony qua `playbooks/time-sync.yml`; node ứng dụng giữ timesyncd. 2026-12-20: ESXi không có NTP và nhanh ~7 h, VMware Tools đặt lại giờ VM theo host khi power on/reconfigure → chrony đổi sang `makestep 1.0 -1` để step mọi lúc khi lệch > 1 s), `open-vm-tools`, `nfs-common` (để `csi-nfs-node` hoạt động) | Rook prerequisites |
 | sysctl | `net.ipv4.ip_forward=1`, `net.bridge.bridge-nf-call-iptables=1`, `fs.aio-max-nr=1048576`, `vm.swappiness=1`, `kernel.pid_max=4194304` | K8s + khuyến nghị Ceph |
 | Giới hạn file | containerd unit không đặt `LimitNOFILE` quá thấp (kiểm tra `systemctl show containerd -p LimitNOFILE`) | Rook prerequisites |
 | kubelet reservation (chỉ storage node) | `systemReserved: memory=256Mi,cpu=200m`, `kubeReserved: memory=256Mi,cpu=200m`, `evictionHard: memory.available=200Mi,...` | Node hiện có không có reservation; storage node cần bảo vệ OS khỏi OSD/MON |

@@ -31,8 +31,10 @@
   ansible.builtin.copy:
     dest: /etc/chrony/conf.d/90-npd-storage.conf
     content: |
-      # Step only for large offsets right after boot; otherwise slew so MON timestamps never jump.
-      makestep 1.0 3
+      # Step whenever the offset exceeds 1 s, not only after boot: VMware Tools resets the guest clock to
+      # the ESXi host clock on power-on/reconfigure events, and slewing back a multi-hour offset takes days.
+      # Small offsets are still slewed, so normal MON timestamps never jump.
+      makestep 1.0 -1
       # Keep the hardware clock in sync for clean VM reboots.
       rtcsync
     mode: "0644"
