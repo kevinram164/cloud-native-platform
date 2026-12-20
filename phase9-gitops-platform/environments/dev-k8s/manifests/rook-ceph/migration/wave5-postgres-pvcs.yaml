@@ -1,0 +1,36 @@
+# Phase 9 wave 5 (PostgreSQL) — target PVCs on ceph-rbd (Retain). Applied by hand, not managed by Argo CD:
+# deleting or pruning an Application must never take migrated data with it.
+# The NFS PVCs hold ~3.9G each despite requesting 1Gi (NFS does not enforce it): 15Gi leaves room to grow.
+# Runbook: docs/rook-ceph/11-migration.md section 10.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-ha-primary-ceph
+  namespace: postgres
+  labels:
+    npd.io/migration: nfs-to-ceph
+  annotations:
+    npd.io/migrated-from: data-postgres-ha-postgresql-primary-0
+spec:
+  storageClassName: ceph-rbd
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 15Gi
+---
+# Left empty on purpose: the read replica runs pg_basebackup from the primary when its data dir is empty.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-ha-read-ceph
+  namespace: postgres
+  labels:
+    npd.io/migration: nfs-to-ceph
+  annotations:
+    npd.io/migrated-from: data-postgres-ha-postgresql-read-0
+spec:
+  storageClassName: ceph-rbd
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 15Gi

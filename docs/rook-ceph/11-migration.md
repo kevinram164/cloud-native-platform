@@ -1,6 +1,6 @@
 # Phase 9 — Migrate dữ liệu ứng dụng từ NFS sang Ceph
 
-> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**. Đợt 4 (RabbitMQ, Vault) **đã chạy trên Ceph 2026-12-20 (mục 8)**; đợt 5–8 xem mục 9.
+> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**. Đợt 4 (RabbitMQ, Vault) **đã chạy trên Ceph 2026-12-20 (mục 8)**. Đợt 5 (PostgreSQL) **đang chuẩn bị (mục 10)**; đợt 6–8 xem mục 9.
 > Tiền đề: Phase 7 và 8 đóng, Ceph `HEALTH_OK`, alert dung lượng `CephOSDUsageHigh` (70%) đang chạy.
 
 ## 1. WHY
@@ -382,3 +382,35 @@ Copy `VERIFY_OK` (RabbitMQ 61 entries/248K, Vault 339 entries/1.3M). RabbitMQ kh
 | 8 | Elasticsearch (ECK) | Thêm nodeSet mới `ceph-rbd`, ECK dời shard, bỏ nodeSet cũ | Chờ index cũ hết hạn (~12-30) để vừa capacity (< 70%) |
 
 MinIO ngoài phạm vi (người dùng quyết định).
+
+## 10. Đợt 5 — PostgreSQL
+
+### 10.1 WHY và ảnh hưởng
+
+`postgres-ha` là DB dùng chung: `fineract_default` 2.8 GB, `banking` 850 MB, `jira`, `noli`, `keycloak`, `kong`, `movie`, `aiops` (mốc 2026-12-20, `du` 3.9G mỗi pod dù PVC 1Gi). Trong lúc dừng (~5–10 phút): banking/fineract/jira/noli lỗi ghi-đọc, Keycloak không đăng nhập được, Kong (DB mode) vẫn proxy bằng config cache nhưng không đổi được cấu hình. App tự kết nối lại khi DB chạy.
+
+### 10.2 WHAT
+
+| | NFS (nguồn) | Ceph (đích, `wave5-postgres-pvcs.yaml`) | Cách |
+|--|-------------|-------------|------|
+| Primary | `data-postgres-ha-postgresql-primary-0` | `postgres-ha-primary-ceph` 15Gi | Copy, `primary.persistence.existingClaim` |
+| Read replica | `data-postgres-ha-postgresql-read-0` | `postgres-ha-read-ceph` 15Gi (rỗng) | `readReplicas.persistence.existingClaim`; data dir rỗng → script Bitnami chạy `pg_basebackup` từ primary |
+
+`existingClaim` bỏ `volumeClaimTemplates` (immutable) → xoá 2 StatefulSet trước Sync (như Harbor, Vault). PVC NFS do StatefulSet tạo, không nằm trong Git → không cần annotation. `helm template` 15.5.32 đã kiểm: 2 StatefulSet mount đúng claim, không còn template.
+
+### 10.3 HOW
+
+| Bước | Việc |
+|------|------|
+| 0 | Mốc: danh sách DB + kích thước, `count(*)` vài bảng banking, `pg_stat_replication` |
+| 1 | Commit A: comment `automated` trong `infra/postgres.yaml`, kiểm `automated=` rỗng |
+| 2 | Apply PVC (dry-run trước) |
+| 3 | Dừng: `kubectl -n postgres delete sts postgres-ha-postgresql-read postgres-ha-postgresql-primary` (PVC giữ) |
+| 4 | Copy primary bằng `rook-ceph-copy-pvc.sh` (`--timeout 1800`) |
+| 5 | Commit B: `existingClaim` 2 PVC trong `values-postgres-ha.yaml`; kiểm Argo ở đúng revision → Sync ngay |
+| 6 | Validation: primary mount `postgres-ha-primary-ceph`, mốc khớp; read replica `pg_basebackup` xong, `pg_stat_replication` có 1 replica `streaming`; app kết nối lại |
+| 7 | Commit C (bật lại `automated`), xoá Job copy |
+
+### 10.4 Rollback
+
+Trước bước 5: commit C ngay (bật `automated`) → Argo tạo lại 2 StatefulSet với template cũ, gắn lại PVC NFS. Sau bước 5: revert commit B, xoá 2 StatefulSet, Sync → chạy lại trên NFS (ghi mới sau cutover mất).
