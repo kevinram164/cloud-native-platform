@@ -66,7 +66,7 @@ prometheus:
         memory: 3Gi
     storageSpec:
       volumeClaimTemplate:
-        # New template name → new PVC name; the NFS PVC (default name ...-prometheus-db-...) is kept as fallback.
+        # New template name → new PVC name on ceph-rbd; the old NFS PVC (...-prometheus-db-...) was deleted with NFS.
         # PVC pre-created and filled: manifests/rook-ceph/migration/wave3-prometheus-pvcs.yaml
         metadata:
           name: prometheus-ceph-db
@@ -113,7 +113,7 @@ alertmanager:
         memory: 256Mi
     storage:
       volumeClaimTemplate:
-        # New template name → new PVC name; the NFS PVC (default name ...-alertmanager-db-...) is kept as fallback.
+        # New template name → new PVC name on ceph-rbd; the old NFS PVC (...-alertmanager-db-...) was deleted with NFS.
         # PVC pre-created and filled: manifests/rook-ceph/migration/wave1-pvcs.yaml
         metadata:
           name: alertmanager-ceph-db
@@ -261,9 +261,9 @@ grafana:
   persistence:
     enabled: true
     type: pvc
-    # Ceph RBD since the Phase 9 migration; the NFS PVC kube-prometheus-stack-grafana is kept as fallback.
+    # Ceph RBD since the Phase 9 migration (NFS decommissioned, docs/rook-ceph/11-migration.md section 13).
     existingClaim: kube-prometheus-stack-grafana-ceph
-    storageClassName: nfs-csi
+    storageClassName: ceph-rbd
     size: 5Gi
 
   # RWO RBD volume: a rolling update would start the new pod while the old one still holds the volume.

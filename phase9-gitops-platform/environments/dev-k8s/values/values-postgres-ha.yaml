@@ -2,7 +2,7 @@
 # Dùng: helm upgrade -i postgres-ha bitnami/postgresql -n postgres -f values-postgres-ha.yaml
 
 global:
-  defaultStorageClass: nfs-csi
+  defaultStorageClass: ceph-rbd
   security:
     allowInsecureImages: true       # bắt buộc khi dùng bitnamilegacy (Docker Hub)
 

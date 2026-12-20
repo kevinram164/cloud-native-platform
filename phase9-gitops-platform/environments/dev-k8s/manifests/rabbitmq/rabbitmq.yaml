@@ -22,7 +22,7 @@ data:
 ---
 # Data PVC rabbitmq-data-ceph (ceph-rbd) is created by hand, not by Argo CD:
 # manifests/rook-ceph/migration/wave4-rabbitmq-vault-pvcs.yaml.
-# The old NFS PVC rabbitmq-data is kept outside Git as a fallback (Prune=false).
+# The old NFS PVC rabbitmq-data was deleted when NFS was decommissioned (docs/rook-ceph/11-migration.md section 13).
 ---
 apiVersion: apps/v1
 kind: StatefulSet

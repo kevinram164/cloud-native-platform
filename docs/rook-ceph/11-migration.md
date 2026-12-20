@@ -520,4 +520,36 @@ B3 gộp với commit C (bật lại `automated: {prune: false, selfHeal: false}
 
 **Kết quả B2 (2026-12-20):** rolling 3 node, Kafka `Ready`; mỗi pod chỉ gắn `data-1-npd-kafka-dual-role-N` (`ceph-rbd`), `/var/lib/kafka` chỉ còn `data-1` (130 partition), under-replicated 0, offline 0; 3 PVC `data-0-*` (`nfs-csi`) vẫn `Bound`; banking/shop bình thường.
 
+**Kết quả B3 + C (`738182d`):** Argo `Synced`/`Healthy`, `automated` bật lại, deployment Cruise Control đã bị Strimzi xoá. Nhưng rolling B2 chạy khi cấu hình delay còn trong CR, nên 3 pod khởi động với `log.segment.delete.delay.ms=604800000` trong file tĩnh `/tmp/strimzi.properties`. B3 chỉ gỡ được bản dynamic, broker quay về giá trị tĩnh 7 ngày, và Strimzi lặp "unsetting back to default" mỗi lượt reconcile (2 phút). Sửa bằng `kubectl -n kafka annotate strimzipodset npd-kafka-dual-role strimzi.io/manual-rolling-update=true` (rolling tuần tự, an toàn vì `data-0` đã gỡ). Sau rolling: file tĩnh không còn cấu hình delay, under-replicated 0, offline 0, Kafka `Ready`.
+
+**Bài học:** cấu hình broker đặt qua CR vừa là dynamic vừa nằm trong file tĩnh của pod. Gỡ khỏi CR sau một lần rolling thì phải rolling thêm lần nữa; muốn tránh, gỡ cấu hình trong cùng commit gây rolling khi điều kiện an toàn cho phép.
+
 Trước B2: xoá 3 `KafkaRebalance` (Cruise Control tắt thì CR không còn ý nghĩa). PVC `data-0-npd-kafka-dual-role-*` (NFS, gồm cả thư mục `*-delete`) giữ lại để rollback, dọn ở bước quyết định cuối cùng về NFS.
+
+## 13. Bỏ hẳn NFS (duyệt 2026-12-20)
+
+### 13.1 WHY và quyết định
+
+Người dùng sẽ xoá VM NFS (`npd-storage`, 10.100.1.180) và **không cần backup** dữ liệu trên đó. Mọi thứ còn phụ thuộc NFS phải chuyển hoặc bỏ trước khi tắt server, nếu không pod đang mount NFS sẽ treo (mount `hard`).
+
+| Hạng mục | Quyết định |
+|----------|-----------|
+| MinIO (`minio/minio`, ~53 GB phim cinehome) | Chuyển sang Ceph (PVC mới ~80Gi), dừng MinIO lúc copy |
+| Elasticsearch (~127 GB log/trace) | Bỏ dữ liệu trace cũ, chuyển phần còn lại sang nodeSet mới trên `ceph-rbd` |
+| StorageClass mặc định | `ceph-rbd` thay `nfs-csi` (bỏ quy tắc "không đổi default SC" theo yêu cầu người dùng) |
+| 16 PVC NFS cũ (đã thay bằng PVC Ceph) + 3 PV Redis `Released` | Xoá PVC và PV (`Retain` → dữ liệu nằm lại trên server, mất khi xoá VM) |
+| `nfs-csi`, `csi-driver-nfs`, scrape/alert NFS server | Gỡ khỏi Git và cluster sau cùng |
+
+### 13.2 HOW
+
+| Giai đoạn | Việc | Ảnh hưởng |
+|-----------|------|-----------|
+| 1 | Git: default SC → `ceph-rbd`; các `storageClass: nfs-csi` không còn tác dụng (Harbor, Jenkins, Grafana, Postgres — đều dùng `existingClaim`) → `ceph-rbd` | Không render khác; PVC hiện có không đổi |
+| 2 | Kiểm không pod nào dùng 16 PVC NFS cũ → xoá PVC → xoá PV (+ 3 PV Redis `Released`) | Không ứng dụng nào mount |
+| 3 | MinIO: commit A (tắt `automated`) → PVC `minio-data-ceph` → dừng → copy (`rook-ceph-copy-pvc.sh`) → commit B `existingClaim` → commit C | MinIO dừng trong lúc copy 53 GB |
+| 4 | Elasticsearch: xoá data stream trace cũ (người dùng đồng ý bỏ) → nodeSet mới `storageClassName: ceph-rbd` → ECK dời shard còn lại online rồi bỏ node cũ | Không dừng; log/trace cũ mất |
+| 5 | Xoá PVC NFS của MinIO và ES; gỡ `csi-driver-nfs`, StorageClass `nfs-csi`, `scrape-nfs-server.yaml`, alert `NfsServer*`, `nfs` trong `gitops-env.yaml` | Sau đó người dùng tắt VM NFS |
+
+**Acceptance:** `kubectl get pv,pvc -A` không còn `nfs-csi`; không pod nào mount NFS (`findmnt -t nfs4` trên mọi node rỗng); default SC `ceph-rbd`; ứng dụng chạy bình thường; Ceph `HEALTH_OK`, dưới `nearfull`.
+
+**Rollback:** trước giai đoạn 5, NFS server và PV còn nguyên. Sau khi xoá VM thì không có rollback (đã chấp nhận).

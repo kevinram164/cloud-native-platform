@@ -1,4 +1,5 @@
-# RBD StorageClasses on ceph-rbd-pool. Never default: nfs-csi stays the cluster default.
+# RBD StorageClasses on ceph-rbd-pool. ceph-rbd is the cluster default since NFS decommissioning
+# (docs/rook-ceph/11-migration.md section 13); ceph-rbd-test is never default.
 # Parameters follow Rook v1.21.4 deploy/examples/csi/rbd/storageclass.yaml.
 # StorageClass parameters are immutable: changing them requires delete + recreate (existing PVs are unaffected).
 apiVersion: storage.k8s.io/v1
@@ -6,7 +7,7 @@ kind: StorageClass
 metadata:
   name: ceph-rbd
   annotations:
-    storageclass.kubernetes.io/is-default-class: "false"
+    storageclass.kubernetes.io/is-default-class: "true"
     argocd.argoproj.io/sync-options: Delete=false,Prune=false
 provisioner: rook-ceph.rbd.csi.ceph.com
 parameters:

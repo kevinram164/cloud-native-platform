@@ -6,7 +6,8 @@ kind: StorageClass
 metadata:
   name: nfs-csi
   annotations:
-    storageclass.kubernetes.io/is-default-class: "true"
+    # Not default since NFS decommissioning (docs/rook-ceph/11-migration.md section 13): ceph-rbd is the default.
+    storageclass.kubernetes.io/is-default-class: "false"
   labels:
     platform/environment: dev-k8s
 provisioner: nfs.csi.k8s.io

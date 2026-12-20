@@ -23,10 +23,10 @@ spec:
       values: |
         persistence:
           enabled: true
-          # Ceph RBD since the Phase 9 migration; the NFS PVC jenkins is kept as fallback.
+          # Ceph RBD since the Phase 9 migration (NFS decommissioned, docs/rook-ceph/11-migration.md section 13).
           # PVC pre-created and filled: manifests/rook-ceph/migration/wave1-pvcs.yaml
           existingClaim: jenkins-ceph
-          storageClass: nfs-csi
+          storageClass: ceph-rbd
           size: 8Gi
           accessMode: ReadWriteOnce
         controller:
