@@ -1,0 +1,19 @@
+# Phase 9 NFS decommissioning (MinIO) — target PVC on ceph-rbd (Retain). Applied by hand, not managed by Argo CD:
+# deleting or pruning an Application must never take migrated data with it.
+# ~53 GB of objects on NFS (bucket movies); 80Gi leaves room without overcommitting the ~95 GB Ceph can still hold.
+# Runbook: docs/rook-ceph/11-migration.md section 13.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: minio-data-ceph
+  namespace: minio
+  labels:
+    npd.io/migration: nfs-to-ceph
+  annotations:
+    npd.io/migrated-from: minio
+spec:
+  storageClassName: ceph-rbd
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 80Gi

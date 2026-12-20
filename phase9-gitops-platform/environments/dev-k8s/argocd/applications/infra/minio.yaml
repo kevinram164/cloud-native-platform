@@ -33,9 +33,11 @@ spec:
   syncPolicy:
     syncOptions:
       - CreateNamespace=true
-    automated:
-      prune: false
-      selfHeal: true
+    # Auto-sync paused for the NFS -> Ceph migration (docs/rook-ceph/11-migration.md section 13).
+    # Restore after cutover:
+    # automated:
+    #   prune: false
+    #   selfHeal: true
     retry:
       limit: -1
       backoff:
