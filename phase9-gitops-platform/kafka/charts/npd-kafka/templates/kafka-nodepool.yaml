@@ -14,12 +14,16 @@ spec:
   storage:
     type: jbod
     volumes:
+      {{- if .Values.nodePool.storage.volumes }}
+      {{- toYaml .Values.nodePool.storage.volumes | nindent 6 }}
+      {{- else }}
       - id: 0
         type: persistent-claim
         size: {{ .Values.nodePool.storage.size }}
         class: {{ .Values.nodePool.storage.class }}
         deleteClaim: {{ .Values.nodePool.storage.deleteClaim }}
         kraftMetadata: shared
+      {{- end }}
   resources:
     {{- toYaml .Values.nodePool.resources | nindent 4 }}
   jvmOptions:

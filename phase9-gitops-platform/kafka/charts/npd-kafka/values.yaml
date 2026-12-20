@@ -20,6 +20,8 @@ nodePool:
     size: 20Gi
     class: nfs-csi
     deleteClaim: true
+    # Full JBOD volume list; overrides size/class/deleteClaim above when set (e.g. to add or retire a volume).
+    volumes: []
   resources:
     requests:
       cpu: "500m"
@@ -70,6 +72,18 @@ kafka:
 
 entityOperator:
   tmpDirSizeLimit: 64Mi
+
+# Cruise Control: needed for KafkaRebalance (e.g. remove-disks to move replicas between JBOD volumes).
+# Enabling or disabling it rolls the brokers (metrics reporter config).
+cruiseControl:
+  enabled: false
+  spec:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        memory: 1Gi
 
 topics:
   - name: orders.events

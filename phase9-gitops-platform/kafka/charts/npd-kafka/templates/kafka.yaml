@@ -85,6 +85,10 @@ spec:
   kafkaExporter:
     topicRegex: ".*"
     groupRegex: ".*"
+  {{- if .Values.cruiseControl.enabled }}
+  cruiseControl:
+    {{- toYaml .Values.cruiseControl.spec | nindent 4 }}
+  {{- end }}
 {{- if .Values.metrics.enabled }}
 ---
 apiVersion: v1

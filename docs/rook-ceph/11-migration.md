@@ -1,6 +1,6 @@
 # Phase 9 — Migrate dữ liệu ứng dụng từ NFS sang Ceph
 
-> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**. Đợt 4 (RabbitMQ, Vault) **đã chạy trên Ceph 2026-12-20 (mục 8)**. Đợt 5 (PostgreSQL) **đã chạy trên Ceph 2026-12-20 (mục 10)**. Đợt 6 (Redis) **đang chuẩn bị (mục 11)**; đợt 7–8 xem mục 9.
+> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**. Đợt 4 (RabbitMQ, Vault) **đã chạy trên Ceph 2026-12-20 (mục 8)**. Đợt 5 (PostgreSQL) **đã chạy trên Ceph 2026-12-20 (mục 10)**. Đợt 6 (Redis) **đã chạy trên Ceph 2026-12-20 (mục 11)**. Đợt 7 (Kafka) **đang chuẩn bị (mục 12)**; đợt 8 (ES) xem mục 9.
 > Tiền đề: Phase 7 và 8 đóng, Ceph `HEALTH_OK`, alert dung lượng `CephOSDUsageHigh` (70%) đang chạy.
 
 ## 1. WHY
@@ -446,3 +446,39 @@ Mốc 2026-12-20: master `redis-ha-node-1`; mỗi node 54M (AOF bật), `dbsize`
 ### 11.3 Rollback
 
 Trước bước 4: revert commit B, xoá StatefulSet `--cascade=orphan`, Sync. Sau bước 4: node đã chuyển không quay lại được PVC cũ bằng cách thông thường (PVC đã xoá); dữ liệu cũ vẫn ở PV `Released` (thư mục NFS) — khôi phục thủ công bằng cách xoá `claimRef` của PV và tạo PVC trỏ `volumeName`. Thực tế dữ liệu Redis luôn còn trên các node khác nhờ replication.
+
+### 11.4 Kết quả (2026-12-20)
+
+Xoá StatefulSet `--cascade=orphan` + Sync: StatefulSet mới `ceph-rbd`, revision giữ `redis-ha-node-55d8b56979`, 3 pod không restart. Chuyển `node-0` → `node-2` → `sentinel failover` (master sang `node-0`) → `node-1`; mỗi node Ready ~30 s, full-sync xong ngay. Cuối: 3 PVC `ceph-rbd`, master `node-0` + 2 replica `up`, `dbsize` 12361 cả 3 node, 3 Sentinel cùng master; 3 PV NFS cũ `Released`/`Retain` (`pvc-f943b885…`, `pvc-3df74ad3…`, `pvc-b909acb9…`). Client chỉ gián đoạn vài giây lúc failover.
+
+Ghi chú: `/data` mới chỉ ~1.4M (RDB gọn từ full-sync) so với 54M trên NFS (`appendonlydir` tích luỹ). `dbsize` giảm theo thời gian (12421 → 12361) do key có TTL hết hạn, không phải mất dữ liệu — luôn so các node cùng thời điểm. `kubectl wait --for=delete pvc/…` timeout vì StatefulSet tạo ngay PVC mới cùng tên — bỏ bước này.
+
+## 12. Đợt 7 — Kafka (Strimzi 0.46.1, KRaft)
+
+### 12.1 WHY và cách
+
+`npd-kafka` (KafkaNodePool `dual-role` ×3, controller + broker, Kafka 3.9.0, RF=3, `min.insync.replicas=2`) dùng chung cho banking và npd-shop. Strimzi đặt tên PVC cố định `data-<volumeId>-npd-kafka-dual-role-<n>` nên không copy offline được. Chuyển **online** bằng tính năng có sẵn của Strimzi 0.46.1 (đã đối chiếu tài liệu "Configuring KRaft metadata log storage" và "remove-disks mode"):
+
+1. Thêm JBOD volume `id: 1` trên `ceph-rbd`, chuyển `kraftMetadata: shared` sang volume 1 (Strimzi rolling từng node, xoá metadata log cũ, tạo log mới và bắt kịp từ quorum), bật Cruise Control.
+2. `KafkaRebalance` `mode: remove-disks` dời toàn bộ partition replica từ volume 0 sang volume 1 trên từng broker.
+3. Bỏ volume 0 khỏi CR (rolling), tắt Cruise Control.
+
+**Rủi ro an toàn dữ liệu:** `deleteClaim: true` đang bật trong `values.yaml` → nếu bỏ volume 0 mà chưa đổi thì Strimzi **xoá PVC NFS**. Commit B đặt `deleteClaim: false` cho cả hai volume trước mọi thay đổi khác.
+
+Chart `npd-kafka` thêm `nodePool.storage.volumes` (danh sách JBOD đầy đủ, rỗng = giữ cấu hình cũ) và `cruiseControl.enabled/spec`; render với values hiện tại không đổi (đã so `helm template`).
+
+### 12.2 HOW
+
+| Bước | Việc |
+|------|------|
+| 0 | Mốc: `du` volume 0 mỗi broker, topic/partition, consumer group lag, `kafka-metadata-quorum describe --status`, Kafka CR `Ready` |
+| 1 | Commit A: comment `automated` trong `infra/kafka.yaml` + thay đổi chart (no-op) |
+| 2 | Commit B1: `helm.values` của Application: `volumes` = [id 0 `nfs-csi` `deleteClaim: false`, id 1 `ceph-rbd` 20Gi `deleteClaim: false` `kraftMetadata: shared`], `cruiseControl.enabled: true` → Sync → Strimzi rolling 3 node; chờ Kafka `Ready`, quorum đủ 3 voter, không partition under-replicated |
+| 3 | Apply `KafkaRebalance` `remove-disks` (broker 0,1,2 volume 0) → chờ `ProposalReady` → approve → chờ `Ready`; kiểm `kafka-log-dirs` volume 0 không còn partition |
+| 4 | Commit B2: `volumes` chỉ còn id 1, `cruiseControl.enabled: false` → Sync → rolling; PVC `data-0-*` giữ lại (`deleteClaim: false`) |
+| 5 | Validation: 3 PVC `data-1-*` `ceph-rbd`, Kafka `Ready`, producer/consumer banking + npd-shop chạy, lag không tăng |
+| 6 | Commit C: bật lại `automated` |
+
+### 12.3 Rollback
+
+Sau bước 2: Sync lại cấu hình cũ (chỉ volume 0, `kraftMetadata` trên 0) → rolling, metadata log tạo lại trên volume 0. Sau bước 3: `KafkaRebalance` `remove-disks` ngược (volume 1) trước khi bỏ volume 1. Không bao giờ bỏ một volume còn partition.
