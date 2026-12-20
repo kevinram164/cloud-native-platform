@@ -29,10 +29,11 @@ primary:
   # max_connections: 500 CCU→300, 1000 CCU→500-600 (consumers × pool + overhead)
   extendedConfiguration: |-
     max_connections = 500
+  # Data PVC on ceph-rbd, created by hand (manifests/rook-ceph/migration/wave5-postgres-pvcs.yaml).
+  # existingClaim drops volumeClaimTemplates (immutable): delete the StatefulSet before the first sync.
   persistence:
     enabled: true
-    size: 1Gi
-    storageClass: nfs-csi
+    existingClaim: postgres-ha-primary-ceph
   resources:
     requests:
       memory: "256Mi"
@@ -46,10 +47,10 @@ readReplicas:
   # Standby phải có max_connections >= primary (500), nếu không replication fail
   extendedConfiguration: |-
     max_connections = 500
+  # Started empty on purpose: pg_basebackup from the primary fills it on first start.
   persistence:
     enabled: true
-    size: 1Gi
-    storageClass: nfs-csi
+    existingClaim: postgres-ha-read-ceph
   resources:
     requests:
       memory: "256Mi"
