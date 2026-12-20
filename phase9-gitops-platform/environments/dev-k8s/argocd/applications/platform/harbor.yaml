@@ -85,20 +85,32 @@ spec:
                 memory: 128Mi
               limits:
                 memory: 256Mi
+        # RWO RBD volumes: a rolling update would start the new pod while the old one still holds the volume.
+        # The chart sets rollingUpdate: null for Recreate (registry, jobservice).
+        updateStrategy:
+          type: Recreate
         persistence:
           enabled: true
+          # Ceph RBD since the Phase 9 migration; the NFS PVCs (default names) are kept as fallback.
+          # PVCs pre-created and filled: manifests/rook-ceph/migration/wave2-harbor-pvcs.yaml
           persistentVolumeClaim:
             registry:
+              existingClaim: harbor-registry-ceph
               storageClass: nfs-csi
               size: 30Gi
             jobservice:
               jobLog:
+                existingClaim: harbor-jobservice-ceph
                 storageClass: nfs-csi
                 size: 1Gi
+            # existingClaim drops volumeClaimTemplates from the StatefulSet (immutable field):
+            # the StatefulSet must be deleted before the first sync with this value.
             database:
+              existingClaim: harbor-database-ceph
               storageClass: nfs-csi
               size: 2Gi
             redis:
+              existingClaim: harbor-redis-ceph
               storageClass: nfs-csi
               size: 1Gi
   destination:
