@@ -1,0 +1,68 @@
+# Phase 9 wave 2 (Harbor) — target PVCs on ceph-rbd (Retain). Applied by hand, not managed by Argo CD:
+# deleting or pruning an Application must never take migrated data with it.
+# RBD is thin: real usage is what counts against capacity. The registry gets headroom (21 GB used of 30 Gi
+# on NFS); the others keep the old NFS request.
+# Runbook: docs/rook-ceph/11-migration.md section 6.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: harbor-registry-ceph
+  namespace: platform
+  labels:
+    npd.io/migration: nfs-to-ceph
+  annotations:
+    npd.io/migrated-from: harbor-registry
+spec:
+  storageClassName: ceph-rbd
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 40Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: harbor-jobservice-ceph
+  namespace: platform
+  labels:
+    npd.io/migration: nfs-to-ceph
+  annotations:
+    npd.io/migrated-from: harbor-jobservice
+spec:
+  storageClassName: ceph-rbd
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: harbor-database-ceph
+  namespace: platform
+  labels:
+    npd.io/migration: nfs-to-ceph
+  annotations:
+    npd.io/migrated-from: database-data-harbor-database-0
+spec:
+  storageClassName: ceph-rbd
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: harbor-redis-ceph
+  namespace: platform
+  labels:
+    npd.io/migration: nfs-to-ceph
+  annotations:
+    npd.io/migrated-from: data-harbor-redis-0
+spec:
+  storageClassName: ceph-rbd
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi

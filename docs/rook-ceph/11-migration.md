@@ -1,6 +1,6 @@
 # Phase 9 — Migrate dữ liệu ứng dụng từ NFS sang Ceph
 
-> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chuẩn bị (mục 5), chờ duyệt**.
+> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đang chuẩn bị (mục 6)**.
 > Tiền đề: Phase 7 và 8 đóng, Ceph `HEALTH_OK`, alert dung lượng `CephOSDUsageHigh` (70%) đang chạy.
 
 ## 1. WHY
@@ -243,3 +243,52 @@ Trong lúc Alertmanager dừng (vài phút), Prometheus giữ alert và gửi l�
 | Commit B bị push khi chưa copy | Thứ tự bước trong 5.2; commit B chỉ làm sau khi Job có `VERIFY_OK` |
 | Bấm Sync khi Argo chưa thấy commit B (app vẫn ở revision cũ) → workload chạy lại trên PVC NFS và ghi tiếp → bản copy Ceph lỗi thời (gặp ở Jenkins 2026-12-20) | Trước khi Sync: so revision trong Argo UI (hoặc `.status.sync.revision`) với `git rev-parse origin/main`; nếu đã lỡ: dừng lại, copy lại với `--clean-target` (script báo `VERIFY_FAILED` khi đích có entry thừa) |
 | Deployment đổi `RollingUpdate` → `Recreate`: Argo (client-side apply) giữ `spec.strategy.rollingUpdate` do API server điền sẵn → `SyncFailed … rollingUpdate: Forbidden` (gặp ở Grafana 2026-12-20) | Trước khi sync commit B: `kubectl -n <ns> patch deploy <name> --type=json -p '[{"op":"replace","path":"/spec/strategy","value":{"type":"Recreate"}}]'` (khớp Git, không đổi pod) |
+
+### 5.8 Kết quả đợt 1 (2026-12-20)
+
+Ollama, Grafana, Alertmanager, Jenkins đã chạy trên Ceph; PVC NFS cũ còn nguyên (`Bound`, không pod nào dùng). Bài học đã đưa vào 5.7: đổi strategy Deployment, kiểm revision Argo trước khi Sync, `--clean-target` khi phải copy lại.
+
+## 6. Đợt 2 — Harbor
+
+### 6.1 WHY và rủi ro riêng
+
+Harbor là nguồn image của ~25 Deployment ở 6 namespace (`npd-banking`, `npd-shop`, `npd-movie`, `npd-fineract`, `ai-security-lab`, …) và đích push của pipeline Jenkins. Trong lúc Harbor dừng (copy registry 21 GB ≈ 15 phút), pod nào khởi động lại trên node chưa có sẵn image sẽ `ImagePullBackOff` (tự hết sau khi Harbor chạy lại). Giảm thiểu: làm lúc ít tác động, không chạy pipeline/deploy trong cửa sổ, kiểm sự kiện pull sau khi xong. Không mất dữ liệu.
+
+### 6.2 WHAT
+
+| PVC NFS (nguồn) | PVC Ceph (đích) | Loại workload | Cách trỏ sang PVC mới |
+|-----------------|-----------------|---------------|------------------------|
+| `harbor-registry` (21 GB / 30Gi) | `harbor-registry-ceph` 40Gi | Deployment | `persistence.persistentVolumeClaim.registry.existingClaim` |
+| `harbor-jobservice` (1Gi) | `harbor-jobservice-ceph` 1Gi | Deployment | `…jobservice.jobLog.existingClaim` |
+| `database-data-harbor-database-0` (2Gi) | `harbor-database-ceph` 2Gi | StatefulSet | `…database.existingClaim` |
+| `data-harbor-redis-0` (1Gi) | `harbor-redis-ceph` 1Gi | StatefulSet | `…redis.existingClaim` |
+
+Đã đọc chart `harbor` 1.15.0 (`helm pull`): cả 4 `existingClaim` được hỗ trợ; `updateStrategy.type: Recreate` được áp cho registry và jobservice và chart đặt `rollingUpdate: null` (không dính lỗi `Forbidden` như Grafana).
+
+**Điểm khác đợt 1:** với `existingClaim`, chart bỏ `volumeClaimTemplates` của hai StatefulSet `harbor-database` và `harbor-redis`. `volumeClaimTemplates` bất biến → Sync sẽ `SyncFailed`. Cách xử lý (đã dừng workload, không đụng PVC): xoá riêng hai StatefulSet trước khi Sync (PVC tạo từ template được giữ lại, `persistentVolumeClaimRetentionPolicy` mặc định `Retain`); Argo tạo lại StatefulSet từ Git.
+
+### 6.3 HOW
+
+| Bước | Việc |
+|------|------|
+| 0 | Mốc: Harbor đăng nhập được, số project/repository, `docker pull` thử 1 image; `ceph df`, `ceph health` |
+| 1 | Tạo 4 PVC: `kubectl apply -f manifests/rook-ceph/migration/wave2-harbor-pvcs.yaml` (dry-run trước) |
+| 2 | Commit A: comment `automated` trong `argocd/applications/platform/harbor.yaml`; xác nhận `automated=` rỗng |
+| 3 | Dừng: scale 0 mọi Deployment (`core`, `jobservice`, `registry`, `nginx`, `portal`) và StatefulSet (`harbor-database`, `harbor-redis`) |
+| 4 | Copy 4 PVC bằng `rook-ceph-copy-pvc.sh` (nhỏ trước, registry cuối, `--timeout 3600`) |
+| 5 | Annotation `IgnoreExtraneous` + `Prune=false` cho `harbor-registry` và `harbor-jobservice` (hai PVC do chart render); hai PVC của StatefulSet không nằm trong Git |
+| 6 | Commit B: bốn `existingClaim` + `updateStrategy.type: Recreate`; kiểm revision Argo = `origin/main`; xem App Diff |
+| 7 | Xoá StatefulSet `harbor-database`, `harbor-redis` (PVC giữ nguyên); Sync thủ công |
+| 8 | Kiểm tra, commit C (bật lại `automated`), xoá 4 Job copy |
+
+### 6.4 Acceptance criteria
+
+1. Bốn Job `VERIFY_OK`, số entry nguồn = đích.
+2. Mọi pod Harbor `Running`, dùng 4 PVC `*-ceph` (`/dev/rbd*`); PVC NFS cũ `Bound`, không pod nào dùng.
+3. Đăng nhập `npd-harbor.co`, số project/repository khớp mốc; `docker pull` image thử OK; một pipeline Jenkins push được image.
+4. Không pod ứng dụng nào kẹt `ImagePullBackOff` sau khi xong.
+5. Application `Synced/Healthy` sau commit C; Ceph `HEALTH_OK`.
+
+### 6.5 Rollback
+
+Trước bước 7: khôi phục `automated` (Harbor trở về PVC NFS cũ). Sau bước 7: revert commit B, Sync (StatefulSet lại bị `volumeClaimTemplates` đổi → xoá StatefulSet như bước 7 rồi Sync); Harbor quay về PVC NFS với dữ liệu tại thời điểm cutover.
