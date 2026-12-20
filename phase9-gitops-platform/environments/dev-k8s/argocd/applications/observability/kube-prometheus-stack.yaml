@@ -33,11 +33,9 @@ spec:
       - CreateNamespace=true
       # CRD prometheus-operator vượt giới hạn annotation last-applied của client-side apply
       - ServerSideApply=true
-    # Auto-sync paused for the NFS -> Ceph migration (docs/rook-ceph/11-migration.md section 7).
-    # Restore after cutover:
-    # automated:
-    #   prune: false
-    #   selfHeal: true
+    automated:
+      prune: false
+      selfHeal: true
     retry:
       limit: -1
       backoff:
