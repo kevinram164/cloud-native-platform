@@ -42,23 +42,15 @@ spec:
                 kraftMetadata: shared
         cruiseControl:
           enabled: false
-        kafka:
-          config:
-            # Keep moved partition dirs (*-delete) for 7 days instead of 60 s: deleting them on NFS while the
-            # broker runs hits .nfs* silly-rename files and takes the whole log dir offline (section 12.4).
-            # Remove only after volume 0 is unmounted from every broker (commit B3).
-            log.segment.delete.delay.ms: "604800000"
   destination:
     server: https://kubernetes.default.svc
     namespace: kafka
   syncPolicy:
     syncOptions:
       - CreateNamespace=true
-    # Auto-sync paused for the NFS -> Ceph migration (docs/rook-ceph/11-migration.md section 12).
-    # Restore after cutover:
-    # automated:
-    #   prune: false
-    #   selfHeal: false
+    automated:
+      prune: false
+      selfHeal: false
   ignoreDifferences:
     - group: kafka.strimzi.io
       kind: Kafka

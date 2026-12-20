@@ -1,6 +1,6 @@
 # Phase 9 — Migrate dữ liệu ứng dụng từ NFS sang Ceph
 
-> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**. Đợt 4 (RabbitMQ, Vault) **đã chạy trên Ceph 2026-12-20 (mục 8)**. Đợt 5 (PostgreSQL) **đã chạy trên Ceph 2026-12-20 (mục 10)**. Đợt 6 (Redis) **đã chạy trên Ceph 2026-12-20 (mục 11)**. Đợt 7 (Kafka) **đang chuẩn bị (mục 12)**; đợt 8 (ES) xem mục 9.
+> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**. Đợt 4 (RabbitMQ, Vault) **đã chạy trên Ceph 2026-12-20 (mục 8)**. Đợt 5 (PostgreSQL) **đã chạy trên Ceph 2026-12-20 (mục 10)**. Đợt 6 (Redis) **đã chạy trên Ceph 2026-12-20 (mục 11)**. Đợt 7 (Kafka) **đã chạy trên Ceph 2026-12-20 (mục 12, có sự cố 12.4)**; đợt 8 (ES) xem mục 9.
 > Tiền đề: Phase 7 và 8 đóng, Ceph `HEALTH_OK`, alert dung lượng `CephOSDUsageHigh` (70%) đang chạy.
 
 ## 1. WHY
@@ -515,5 +515,9 @@ Xoá `KafkaRebalance` `wave7-remove-nfs-disks` (chỉ là CR, không xoá dữ l
 |--------|----------|-------|
 | B2 | `volumes` chỉ còn id 1, `cruiseControl.enabled: false`; giữ `log.segment.delete.delay.ms` | Strimzi rolling từng node, pod mới không gắn `data-0` |
 | B3 | Bỏ `log.segment.delete.delay.ms` (cập nhật động) | Chỉ sau khi `data-0` không còn gắn trên broker nào; nếu bỏ sớm, broker đang gắn `data-0` sẽ xoá thư mục `*-delete` trên NFS sau 60 s và offline lại |
+
+B3 gộp với commit C (bật lại `automated: {prune: false, selfHeal: false}` như trước đợt 7) vì cả hai đều không rolling.
+
+**Kết quả B2 (2026-12-20):** rolling 3 node, Kafka `Ready`; mỗi pod chỉ gắn `data-1-npd-kafka-dual-role-N` (`ceph-rbd`), `/var/lib/kafka` chỉ còn `data-1` (130 partition), under-replicated 0, offline 0; 3 PVC `data-0-*` (`nfs-csi`) vẫn `Bound`; banking/shop bình thường.
 
 Trước B2: xoá 3 `KafkaRebalance` (Cruise Control tắt thì CR không còn ý nghĩa). PVC `data-0-npd-kafka-dual-role-*` (NFS, gồm cả thư mục `*-delete`) giữ lại để rollback, dọn ở bước quyết định cuối cùng về NFS.
