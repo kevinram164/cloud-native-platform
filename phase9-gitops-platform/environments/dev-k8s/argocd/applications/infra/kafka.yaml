@@ -29,6 +29,24 @@ spec:
           securityContext:
             fsGroup: 1001
             fsGroupChangePolicy: OnRootMismatch
+          # NFS -> Ceph (docs/rook-ceph/11-migration.md section 12): volume 1 on ceph-rbd holds the KRaft
+          # metadata log; Cruise Control remove-disks then empties volume 0 before it is dropped.
+          # deleteClaim stays false: dropping a volume must never delete its PVC.
+          storage:
+            volumes:
+              - id: 0
+                type: persistent-claim
+                size: 20Gi
+                class: nfs-csi
+                deleteClaim: false
+              - id: 1
+                type: persistent-claim
+                size: 20Gi
+                class: ceph-rbd
+                deleteClaim: false
+                kraftMetadata: shared
+        cruiseControl:
+          enabled: true
   destination:
     server: https://kubernetes.default.svc
     namespace: kafka

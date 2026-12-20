@@ -1,0 +1,20 @@
+# Phase 9 wave 7 (Kafka) — move every partition replica off JBOD volume 0 (nfs-csi) onto volume 1 (ceph-rbd).
+# Applied by hand after commit B1 (volume 1 + Cruise Control) is Ready; not managed by Argo CD.
+# No auto-approval: review the proposal, then annotate strimzi.io/rebalance=approve.
+# Runbook: docs/rook-ceph/11-migration.md section 12.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaRebalance
+metadata:
+  name: wave7-remove-nfs-disks
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: npd-kafka
+spec:
+  mode: remove-disks
+  moveReplicasOffVolumes:
+    - brokerId: 0
+      volumeIds: [0]
+    - brokerId: 1
+      volumeIds: [0]
+    - brokerId: 2
+      volumeIds: [0]
