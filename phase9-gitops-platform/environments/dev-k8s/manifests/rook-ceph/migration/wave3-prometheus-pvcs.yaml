@@ -1,0 +1,22 @@
+# Phase 9 wave 3 (Prometheus) — target PVC on ceph-rbd (Retain). Applied by hand, not managed by Argo CD:
+# deleting or pruning an Application must never take migrated data with it.
+# 20Gi keeps room for retentionSize 18GB; RBD is thin, real usage is what counts against capacity.
+# Runbook: docs/rook-ceph/11-migration.md section 7.
+#
+# Name must match what the StatefulSet derives from the Prometheus CR:
+# <volumeClaimTemplate.metadata.name>-<statefulset>-<ordinal>
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: prometheus-ceph-db-prometheus-kube-prometheus-stack-prometheus-0
+  namespace: monitoring
+  labels:
+    npd.io/migration: nfs-to-ceph
+  annotations:
+    npd.io/migrated-from: prometheus-kube-prometheus-stack-prometheus-db-prometheus-kube-prometheus-stack-prometheus-0
+spec:
+  storageClassName: ceph-rbd
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi

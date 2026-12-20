@@ -1,6 +1,6 @@
 # Phase 9 — Migrate dữ liệu ứng dụng từ NFS sang Ceph
 
-> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đang chuẩn bị (mục 6)**.
+> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đang làm (mục 7)**.
 > Tiền đề: Phase 7 và 8 đóng, Ceph `HEALTH_OK`, alert dung lượng `CephOSDUsageHigh` (70%) đang chạy.
 
 ## 1. WHY
@@ -292,3 +292,41 @@ Harbor là nguồn image của ~25 Deployment ở 6 namespace (`npd-banking`, `n
 ### 6.5 Rollback
 
 Trước bước 7: khôi phục `automated` (Harbor trở về PVC NFS cũ). Sau bước 7: revert commit B, Sync (StatefulSet lại bị `volumeClaimTemplates` đổi → xoá StatefulSet như bước 7 rồi Sync); Harbor quay về PVC NFS với dữ liệu tại thời điểm cutover.
+
+### 6.6 Kết quả (2026-12-20)
+
+4 Job `VERIFY_OK` (registry 20.3 GiB trong 260 s); Harbor dừng ~40 phút; mọi thành phần `healthy`; không pod nào `ImagePullBackOff`. Trước đợt này phải xử lý `MON_CLOCK_SKEW` do ESXi không có NTP (decision log 2026-12-20).
+
+## 7. Đợt 3 — Prometheus
+
+### 7.1 WHY và ảnh hưởng
+
+Prometheus (7.1 GB, `retention: 7d`, `retentionSize: 18GB`) là nguồn metrics và nơi đánh giá alert của cả cluster. Trong lúc dừng (~5–10 phút): mất điểm metrics của khoảng đó, alert không được đánh giá (sự cố xảy ra đúng lúc đó báo trễ). Dữ liệu 7 ngày trước giữ nguyên.
+
+### 7.2 WHAT
+
+| | NFS (nguồn) | Ceph (đích) |
+|--|-------------|-------------|
+| PVC | `prometheus-kube-prometheus-stack-prometheus-db-prometheus-kube-prometheus-stack-prometheus-0` (20Gi) | `prometheus-ceph-db-prometheus-kube-prometheus-stack-prometheus-0` (20Gi, `wave3-prometheus-pvcs.yaml`) |
+| Template | tên mặc định, `storageClassName: nfs-csi` | `metadata.name: prometheus-ceph-db`, `storageClassName: ceph-rbd` |
+
+Cùng cách với Alertmanager (mục 5.4): đổi tên `volumeClaimTemplate` → operator tạo lại StatefulSet và gắn PVC đã chép sẵn. Operator mount PVC với `subPath: prometheus-db`; script chép cả gốc PVC nên giữ nguyên cấu trúc.
+
+### 7.3 HOW
+
+| Bước | Việc |
+|------|------|
+| 0 | Mốc: pod Prometheus, `du` TSDB, số target `up`, truy vấn mẫu xa nhất (`prometheus_tsdb_lowest_timestamp_seconds`) |
+| 1 | Apply PVC (dry-run trước) |
+| 2 | Commit A: comment `automated` trong `argocd/applications/observability/kube-prometheus-stack.yaml` (cả Grafana, Alertmanager trong app này tạm không tự sync) |
+| 3 | Dừng: `kubectl -n monitoring patch prometheus kube-prometheus-stack-prometheus --type merge -p '{"spec":{"replicas":0}}'` |
+| 4 | Copy bằng `rook-ceph-copy-pvc.sh` |
+| 5 | Commit B: `prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.metadata.name: prometheus-ceph-db`, `storageClassName: ceph-rbd`; kiểm values đã vào Application; App Diff chỉ có Prometheus CR (storage + replicas) |
+| 6 | Sync thủ công; kiểm StatefulSet `volumeClaimTemplates[0]` = `prometheus-ceph-db`, pod mount PVC Ceph, `prometheus_tsdb_lowest_timestamp_seconds` khớp mốc, target `up` |
+| 7 | Commit C (bật lại `automated`), xoá Job copy |
+
+PVC NFS cũ do StatefulSet tạo (không nằm trong Git) → không cần annotation.
+
+### 7.4 Rollback
+
+Trước bước 6: bỏ `replicas: 0` (`kubectl patch … '{"spec":{"replicas":1}}'`) + commit C → Prometheus chạy lại trên PVC NFS. Sau bước 6: revert commit B, Sync → operator tạo lại StatefulSet với template cũ, gắn PVC NFS (thiếu metrics từ lúc cutover).
