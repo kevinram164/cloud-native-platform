@@ -335,7 +335,9 @@ Trước bước 6: bỏ `replicas: 0` (`kubectl patch … '{"spec":{"replicas":
 
 ### 8.1 WHY và ảnh hưởng
 
-Hai ứng dụng một replica, dữ liệu nhỏ → copy nguyên khối như đợt 1. RabbitMQ dừng: producer/consumer (banking, npd-shop…) mất kết nối AMQP vài phút, message đã persist giữ nguyên. Vault dừng: Agent Injector không render được secret cho **pod mới** (pod đang chạy không ảnh hưởng); sau khi chạy lại Vault ở trạng thái **sealed** → người dùng unseal (3/5 key, không ghi vào chat/Git/log).
+Hai ứng dụng một replica, dữ liệu nhỏ → copy nguyên khối như đợt 1. RabbitMQ dừng: producer/consumer (banking, npd-shop…) mất kết nối AMQP vài phút, message đã persist giữ nguyên. Vault dừng: Agent Injector không render được secret cho **pod mới** (pod đang chạy không ảnh hưởng); sau khi chạy lại Vault ở trạng thái **sealed** → người dùng unseal (Shamir 1 share / threshold 1, key không ghi vào chat/Git/log).
+
+Mốc 2026-12-20: RabbitMQ 4 queue (`account/transfer/auth/notification.requests`), đều 0 message, 1 user `banking`; Vault 1.17.2, Initialized, Sealed=false, storage `file`.
 
 ### 8.2 WHAT
 

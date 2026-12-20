@@ -1,5 +1,5 @@
-# HashiCorp Vault — https://npd-vault.co (standalone, file storage trên nfs-csi)
-# Sau MỖI lần pod restart: vault operator unseal (3/5 key từ operator init).
+# HashiCorp Vault — https://npd-vault.co (standalone, file storage trên ceph-rbd)
+# Sau MỖI lần pod restart: vault operator unseal (key từ operator init).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -51,11 +51,18 @@ spec:
               storage "file" {
                 path = "/vault/data"
               }
+          # The chart has no existingClaim: data PVC vault-data-ceph (ceph-rbd) is created by hand
+          # (manifests/rook-ceph/migration/wave4-rabbitmq-vault-pvcs.yaml) and mounted below.
+          # Turning dataStorage off removes volumeClaimTemplates (immutable): delete the StatefulSet before the first sync.
           dataStorage:
-            enabled: true
-            size: 2Gi
-            storageClass: nfs-csi
-            accessMode: ReadWriteOnce
+            enabled: false
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: vault-data-ceph
+          volumeMounts:
+            - name: data
+              mountPath: /vault/data
           # 204 = uninitialized/sealed — pod vẫn Ready để exec init/unseal
           readinessProbe:
             path: "/v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204"
