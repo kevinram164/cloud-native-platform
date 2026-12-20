@@ -1,6 +1,6 @@
 # Phase 9 — Migrate dữ liệu ứng dụng từ NFS sang Ceph
 
-> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**. Đợt 4 (RabbitMQ, Vault) **đã chạy trên Ceph 2026-12-20 (mục 8)**. Đợt 5 (PostgreSQL) **đang chuẩn bị (mục 10)**; đợt 6–8 xem mục 9.
+> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**. Đợt 4 (RabbitMQ, Vault) **đã chạy trên Ceph 2026-12-20 (mục 8)**. Đợt 5 (PostgreSQL) **đã chạy trên Ceph 2026-12-20 (mục 10)**; đợt 6–8 xem mục 9.
 > Tiền đề: Phase 7 và 8 đóng, Ceph `HEALTH_OK`, alert dung lượng `CephOSDUsageHigh` (70%) đang chạy.
 
 ## 1. WHY
@@ -414,3 +414,9 @@ MinIO ngoài phạm vi (người dùng quyết định).
 ### 10.4 Rollback
 
 Trước bước 5: commit C ngay (bật `automated`) → Argo tạo lại 2 StatefulSet với template cũ, gắn lại PVC NFS. Sau bước 5: revert commit B, xoá 2 StatefulSet, Sync → chạy lại trên NFS (ghi mới sau cutover mất).
+
+### 10.5 Kết quả (2026-12-20)
+
+Copy primary `VERIFY_OK` (8550 entries, 3.9 GiB, 55 s). Primary trên `/dev/rbd1`, read replica trên `/dev/rbd3` tự `pg_basebackup` (3.8G), `pg_is_in_recovery()=t`, `pg_stat_replication` 1 replica `streaming`. `count(*)` banking: `notifications` 3 436 493, `transfers` 1 195 790, `users` 2205; kích thước 12 DB khớp mốc (banking 851 MB, fineract_default 2803 MB). Không pod nào lỗi sau cutover. Downtime ~6 phút.
+
+**Bài học:** `kubectl delete sts` với `terminationGracePeriodSeconds: 30` không đủ cho primary shutdown sạch → log "database system was not properly shut down", crash recovery 0.3 s (WAL đầy đủ nên không mất dữ liệu), nhưng **thống kê bị reset** (`n_live_tup` về 0) → đừng dùng `pg_stat_user_tables` làm mốc so sánh, dùng `count(*)`; sau cutover chạy `ANALYZE`. Lần sau với DB: `pg_ctl stop -m fast` trong pod (hoặc tăng grace period) trước khi xoá StatefulSet.
