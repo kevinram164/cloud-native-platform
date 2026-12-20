@@ -1,5 +1,5 @@
 # Bitnami MinIO — dev-k8s, dùng chung (CineHome media, backup, ...). API https://npd-minio.co, console https://npd-minio-console.co
-# PVC `minio` (ns minio) → folder NFS minio/minio của cụm OCP cũ (UID 1001).
+# PVC `minio-data-ceph` (ns minio, ceph-rbd) — dữ liệu copy từ PVC NFS `minio` cũ (UID 1001).
 # Root credential: Vault Agent (role minio) render thẳng vào /opt/bitnami/minio/secrets/{root-user,root-password}
 #   từ secret/platform/minio {root_user, root_password}; chart đọc qua MINIO_ROOT_*_FILE, không tạo Secret.
 #   Phải giữ đúng root cred cũ: MinIO mã hoá IAM/config trên đĩa bằng root credential.
@@ -56,8 +56,11 @@ extraEnvVars:
     value: "https://npd-minio-console.co"
 persistence:
   enabled: true
-  storageClass: nfs-csi
-  size: 200Gi
+  # Ceph RBD since NFS decommissioning (docs/rook-ceph/11-migration.md section 13).
+  # PVC pre-created and filled: manifests/rook-ceph/migration/wave9-minio-pvc.yaml
+  existingClaim: minio-data-ceph
+  storageClass: ceph-rbd
+  size: 80Gi
 
 resources:
   requests:
