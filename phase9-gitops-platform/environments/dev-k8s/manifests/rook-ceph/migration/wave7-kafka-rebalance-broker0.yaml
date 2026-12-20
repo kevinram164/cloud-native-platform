@@ -1,0 +1,18 @@
+# Phase 9 wave 7 (Kafka) — move partition replicas of broker 0 off JBOD volume 0 (nfs-csi) onto volume 1 (ceph-rbd).
+# One broker per KafkaRebalance: deleting moved dirs on NFS can take the whole log dir offline (runbook 12.4),
+# so only one broker may be at risk at a time. Apply broker1/broker2 only after this one is done and URP is 0.
+# Applied by hand; not managed by Argo CD. No auto-approval: review the proposal, then annotate strimzi.io/rebalance=approve.
+# Runbook: docs/rook-ceph/11-migration.md section 12.5.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaRebalance
+metadata:
+  name: wave7-remove-nfs-disk-broker0
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: npd-kafka
+spec:
+  mode: remove-disks
+  concurrentIntraBrokerPartitionMovements: 2
+  moveReplicasOffVolumes:
+    - brokerId: 0
+      volumeIds: [0]

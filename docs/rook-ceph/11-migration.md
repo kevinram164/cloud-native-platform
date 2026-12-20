@@ -482,3 +482,23 @@ Chart `npd-kafka` thêm `nodePool.storage.volumes` (danh sách JBOD đầy đủ
 ### 12.3 Rollback
 
 Sau bước 2: Sync lại cấu hình cũ (chỉ volume 0, `kraftMetadata` trên 0) → rolling, metadata log tạo lại trên volume 0. Sau bước 3: `KafkaRebalance` `remove-disks` ngược (volume 1) trước khi bỏ volume 1. Không bao giờ bỏ một volume còn partition.
+
+### 12.4 Sự cố bước 3 (2026-12-20): volume 0 offline trên cả 3 broker
+
+**Bước 2 đạt:** Sync commit B1 (phải ghim revision `c91e0c3` vì Argo còn ở revision cũ) → rolling 3 node; `data-1-npd-kafka-dual-role-{0,1,2}` trên `ceph-rbd`, `__cluster_metadata` trên volume 1, Cruise Control 1/1, Kafka `Ready`, under-replicated 0.
+
+**Bước 3 lỗi:** proposal 195 lần dời trong broker, 0 lần dời giữa broker. Approve lúc 16:26:40Z, Cruise Control dời song song trên cả 3 broker. Sau ~3 phút (~16:29:56Z), cả 3 broker báo `KafkaStorageException: Log directory /var/lib/kafka/data-0/kafka-log<N> is offline`. Cruise Control dừng thực thi (`DISK_FAILURE`, NPE `getCurrentReplicaLogDir() is null`), `KafkaRebalance` `NotReady`.
+
+**Nguyên nhân:** sau khi bản sao trên volume 1 bắt kịp, Kafka đổi tên thư mục cũ thành `*-delete` rồi xoá. Trên NFS, file bị xoá khi còn handle mở được client NFS đổi thành `.nfs*` (silly rename), nên xoá thư mục thất bại (thấy 2 file `.nfs*` trong `__consumer_offsets-45-delete` mỗi broker). Kafka coi lỗi IO này là hỏng đĩa và đưa **toàn bộ log dir** offline. Vì cả 3 broker cùng mất volume 0, các partition còn trên volume 0 chỉ còn ISR 1 hoặc không có leader → dưới `min.insync.replicas=2`, **producer `orders.events`/`payments.events` không ghi được** từ ~16:30Z đến khi khôi phục xong. Riêng `orders.events-3` (đã dời xong sang volume 1) vẫn ISR 3.
+
+**Khôi phục:** restart từng broker (0 → 1 → 2), mỗi broker chờ `Ready` + 90 s rồi kiểm không có `is offline`, không còn `*-delete`, không còn `.nfs*`. Khi process cũ chết, handle được giải phóng nên lúc khởi động Kafka xoá được các thư mục `*-delete`. Kết quả: 10/10 partition orders/payments có leader, mọi partition ISR 3, Kafka `Ready`, pod banking/shop bình thường. Không mất dữ liệu đã ghi trước sự cố (RF 3, bản trên volume 0 còn nguyên).
+
+**Bài học:**
+
+- Dời partition trong broker trên NFS không an toàn khi broker đang chạy: bước xoá thư mục cũ có thể đưa cả volume offline. Đây là hành vi của Kafka với lỗi IO, không phải lỗi Ceph.
+- Không bao giờ để Cruise Control dời song song trên mọi broker cùng lúc với nguồn là NFS: một lỗi lặp lại trên cả 3 broker là mất ISR toàn cụm.
+- Giới hạn ảnh hưởng ở một broker: RF 3 + `min.insync.replicas=2` chịu được đúng một broker mất volume.
+
+### 12.5 Cách làm tiếp (đã duyệt 2026-12-20)
+
+Xoá `KafkaRebalance` `wave7-remove-nfs-disks` (chỉ là CR, không xoá dữ liệu). Mỗi lần chỉ một broker: `manifests/rook-ceph/migration/wave7-kafka-rebalance-broker<N>.yaml` (`remove-disks` broker N, volume 0, `concurrentIntraBrokerPartitionMovements: 2`). Nếu volume 0 của broker N offline, hai broker còn lại giữ ISR 2 (≥ `min.insync.replicas`) nên client không gián đoạn; restart broker N để Kafka xoá `*-delete` khi khởi động, rồi tạo lại `KafkaRebalance` cho phần còn lại. Chỉ sang broker kế tiếp khi broker N: volume 0 hết partition, under-replicated 0, không còn `*-delete`.
