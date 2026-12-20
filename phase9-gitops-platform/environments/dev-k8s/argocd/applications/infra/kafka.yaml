@@ -47,6 +47,12 @@ spec:
                 kraftMetadata: shared
         cruiseControl:
           enabled: true
+        kafka:
+          config:
+            # Keep moved partition dirs (*-delete) for 7 days instead of 60 s: deleting them on NFS while the
+            # broker runs hits .nfs* silly-rename files and takes the whole log dir offline (section 12.4).
+            # Remove together with volume 0 (commit B2).
+            log.segment.delete.delay.ms: "604800000"
   destination:
     server: https://kubernetes.default.svc
     namespace: kafka
