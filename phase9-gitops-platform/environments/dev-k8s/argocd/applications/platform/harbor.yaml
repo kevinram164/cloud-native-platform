@@ -117,10 +117,8 @@ spec:
     server: https://kubernetes.default.svc
     namespace: platform
   syncPolicy:
-    # Auto-sync paused for the NFS -> Ceph migration (docs/rook-ceph/11-migration.md section 6).
-    # Restore after cutover:
-    # automated:
-    #   prune: false
-    #   selfHeal: true
+    automated:
+      prune: false
+      selfHeal: true
     syncOptions:
       - CreateNamespace=true
