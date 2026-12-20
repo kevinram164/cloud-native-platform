@@ -66,8 +66,12 @@ prometheus:
         memory: 3Gi
     storageSpec:
       volumeClaimTemplate:
+        # New template name → new PVC name; the NFS PVC (default name ...-prometheus-db-...) is kept as fallback.
+        # PVC pre-created and filled: manifests/rook-ceph/migration/wave3-prometheus-pvcs.yaml
+        metadata:
+          name: prometheus-ceph-db
         spec:
-          storageClassName: nfs-csi
+          storageClassName: ceph-rbd
           accessModes: [ReadWriteOnce]
           resources:
             requests:
