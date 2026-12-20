@@ -1,6 +1,6 @@
 # Phase 9 — Migrate dữ liệu ứng dụng từ NFS sang Ceph
 
-> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**. Đợt 4 (RabbitMQ, Vault) **đã chạy trên Ceph 2026-12-20 (mục 8)**. Đợt 5 (PostgreSQL) **đã chạy trên Ceph 2026-12-20 (mục 10)**; đợt 6–8 xem mục 9.
+> Trạng thái: **bước 0 (giảm dung lượng Elasticsearch) đã triển khai 2026-12-20**, tiêu chí 1–3, 5 đạt; tiêu chí 6 chờ index cũ hết hạn (~12-30). Đợt 1 (Ollama, Grafana, Alertmanager, Jenkins) **đã chạy trên Ceph (mục 5)**. Đợt 2 (Harbor) **đã chạy trên Ceph 2026-12-20 (mục 6)**. Đợt 3 (Prometheus) **đã chạy trên Ceph 2026-12-20 (mục 7)**. Đợt 4 (RabbitMQ, Vault) **đã chạy trên Ceph 2026-12-20 (mục 8)**. Đợt 5 (PostgreSQL) **đã chạy trên Ceph 2026-12-20 (mục 10)**. Đợt 6 (Redis) **đang chuẩn bị (mục 11)**; đợt 7–8 xem mục 9.
 > Tiền đề: Phase 7 và 8 đóng, Ceph `HEALTH_OK`, alert dung lượng `CephOSDUsageHigh` (70%) đang chạy.
 
 ## 1. WHY
@@ -420,3 +420,29 @@ Trước bước 5: commit C ngay (bật `automated`) → Argo tạo lại 2 Sta
 Copy primary `VERIFY_OK` (8550 entries, 3.9 GiB, 55 s). Primary trên `/dev/rbd1`, read replica trên `/dev/rbd3` tự `pg_basebackup` (3.8G), `pg_is_in_recovery()=t`, `pg_stat_replication` 1 replica `streaming`. `count(*)` banking: `notifications` 3 436 493, `transfers` 1 195 790, `users` 2205; kích thước 12 DB khớp mốc (banking 851 MB, fineract_default 2803 MB). Không pod nào lỗi sau cutover. Downtime ~6 phút.
 
 **Bài học:** `kubectl delete sts` với `terminationGracePeriodSeconds: 30` không đủ cho primary shutdown sạch → log "database system was not properly shut down", crash recovery 0.3 s (WAL đầy đủ nên không mất dữ liệu), nhưng **thống kê bị reset** (`n_live_tup` về 0) → đừng dùng `pg_stat_user_tables` làm mốc so sánh, dùng `count(*)`; sau cutover chạy `ANALYZE`. Lần sau với DB: `pg_ctl stop -m fast` trong pod (hoặc tăng grace period) trước khi xoá StatefulSet.
+
+## 11. Đợt 6 — Redis (ngoại lệ xoá PVC, người dùng duyệt 2026-12-20)
+
+### 11.1 WHY và ràng buộc
+
+Chart Bitnami redis 20.6.2 (Sentinel, StatefulSet `redis-ha-node` ×3) cố định tên template `redis-data`, và 3 replica không dùng chung được `existingClaim`. StatefulSet chỉ tạo PVC từ template khi PVC chưa tồn tại → muốn pod dùng Ceph thì PVC NFS `redis-data-redis-ha-node-N` phải bị xoá. Ngoại lệ với quy tắc "không xoá PVC" được người dùng duyệt (decision log 2026-12-20); `nfs-csi` `reclaimPolicy: Retain` → PV chuyển `Released`, thư mục NFS giữ nguyên làm bản lưu.
+
+Không copy: Redis replica rỗng khởi động sẽ full-sync từ master qua replication. Luôn còn 2/3 node chạy; client dùng Sentinel (`redis-ha:26379`) nên chỉ gián đoạn vài giây lúc failover master.
+
+Mốc 2026-12-20: master `redis-ha-node-1`; mỗi node 54M (AOF bật), `dbsize` 12421/12421/12419; StatefulSet `persistentVolumeClaimRetentionPolicy` Retain/Retain, `RollingUpdate`.
+
+### 11.2 HOW
+
+| Bước | Việc |
+|------|------|
+| 1 | Commit A: comment `automated` trong `infra/redis.yaml`, kiểm `automated=` rỗng |
+| 2 | Commit B: `storageClass: ceph-rbd` cho `global.defaultStorageClass`, `master/replica.persistence` → `volumeClaimTemplates` đổi (immutable) |
+| 3 | `kubectl -n redis delete sts redis-ha-node --cascade=orphan` (pod vẫn chạy) → kiểm Argo ở đúng revision → Sync → StatefulSet mới (template pod không đổi nên không restart) nhận lại 3 pod |
+| 4 | Từng replica (`node-0`, rồi `node-2`): `kubectl delete pvc redis-data-redis-ha-node-N --wait=false` → `kubectl delete pod redis-ha-node-N` → PVC mới trên `ceph-rbd`, pod full-sync; kiểm `master_link_status:up`, `dbsize` ≈ master |
+| 5 | Master: `sentinel failover mymaster` → chờ master mới → làm như bước 4 với `node-1` |
+| 6 | Validation: 3 PVC `ceph-rbd`, 1 master + 2 replica `up`, `dbsize` khớp, Sentinel cùng master; 3 PV NFS `Released` |
+| 7 | Commit C (bật lại `automated`) |
+
+### 11.3 Rollback
+
+Trước bước 4: revert commit B, xoá StatefulSet `--cascade=orphan`, Sync. Sau bước 4: node đã chuyển không quay lại được PVC cũ bằng cách thông thường (PVC đã xoá); dữ liệu cũ vẫn ở PV `Released` (thư mục NFS) — khôi phục thủ công bằng cách xoá `claimRef` của PV và tạo PVC trỏ `volumeName`. Thực tế dữ liệu Redis luôn còn trên các node khác nhờ replication.
