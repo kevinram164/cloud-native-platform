@@ -2,7 +2,9 @@
 # Dùng: helm upgrade -i redis bitnami/redis -n redis -f values-redis-ha.yaml
 
 global:
-  defaultStorageClass: nfs-csi
+  # ceph-rbd since the NFS -> Ceph migration (docs/rook-ceph/11-migration.md section 11):
+  # volumeClaimTemplates is immutable, so the StatefulSet was recreated with --cascade=orphan.
+  defaultStorageClass: ceph-rbd
   security:
     allowInsecureImages: true       # bắt buộc khi dùng bitnamilegacy (Docker Hub)
 
@@ -25,7 +27,7 @@ master:
   persistence:
     enabled: true
     size: 20Gi
-    storageClass: nfs-csi
+    storageClass: ceph-rbd
 
   podAntiAffinityPreset: soft
 
@@ -38,7 +40,7 @@ replica:
   persistence:
     enabled: true
     size: 20Gi
-    storageClass: nfs-csi
+    storageClass: ceph-rbd
 
   podAntiAffinityPreset: soft
 
