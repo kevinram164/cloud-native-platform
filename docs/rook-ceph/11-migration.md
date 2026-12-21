@@ -550,6 +550,14 @@ Người dùng sẽ xoá VM NFS (`npd-storage`, 10.100.1.180) và **không cần
 | 4 | Elasticsearch: xoá data stream trace cũ (người dùng đồng ý bỏ) → nodeSet mới `storageClassName: ceph-rbd` → ECK dời shard còn lại online rồi bỏ node cũ | Không dừng; log/trace cũ mất |
 | 5 | Xoá PVC NFS của MinIO và ES; gỡ `csi-driver-nfs`, StorageClass `nfs-csi`, `scrape-nfs-server.yaml`, alert `NfsServer*`, `nfs` trong `gitops-env.yaml` | Sau đó người dùng tắt VM NFS |
 
+### 13.3 Kết quả
+
+**Giai đoạn 1:** default SC `ceph-rbd`. App `storage-rook-ceph-storageclasses` không auto-sync → giữa hai lần sync cluster **không có default SC** (PVC không ghi SC sẽ `Pending`) — lần sau sync app này trước rồi mới gỡ default khỏi `nfs-csi`. Sửa `harbor.yaml` làm Harbor render lại và restart core/jobservice/registry (~2 phút gián đoạn): mọi thay đổi `harbor.yaml` đều gây restart.
+
+**Giai đoạn 3 (MinIO):** commit A, PVC `minio-data-ceph` 80Gi, dừng 18:53Z, copy 53 GB / 292134 mục trong 1494 s, md5 145898 file `VERIFY_OK`. Sự cố quy trình: commit B được push và Sync **trong lúc copy đang chạy** — Argo đổi deployment sang `minio-data-ceph` và scale lên 1; đã scale lại 0 ngay, không pod MinIO nào kịp tạo (copy pod là pod duy nhất mount PVC), hook `minio-bucket-init` chờ 15 h. Chỉ scale lên sau `VERIFY_OK`. MinIO chạy lại 10:32Z hôm sau (gián đoạn ~15,5 h do chờ người vận hành, copy chỉ ~25 phút): `/dev/rbd6` 53G/79G, `health=200`. Commit C bật lại `automated`.
+
+**Giai đoạn 4 (Elasticsearch) — số liệu:** 127,8 GB, trong đó 3 backing index trace từ trước khi đổi ILM 2 ngày: `.ds-traces-apm-default-2026.12.07-000005` (50 GB), `…2026.12.12-000007` (50 GB), `…2026.12.17-000009` (18,1 GB). Xoá 3 index này (không phải write index) còn ~10 GB → nodeSet `default` (`nfs-csi` 50Gi) đổi tên thành `ceph` (`ceph-rbd` 30Gi); ECK tạo node mới, dời shard, xoá node cũ và PVC NFS (`volumeClaimDeletePolicy` mặc định), PV `Retain` còn lại `Released`.
+
 **Acceptance:** `kubectl get pv,pvc -A` không còn `nfs-csi`; không pod nào mount NFS (`findmnt -t nfs4` trên mọi node rỗng); default SC `ceph-rbd`; ứng dụng chạy bình thường; Ceph `HEALTH_OK`, dưới `nearfull`.
 
 **Rollback:** trước giai đoạn 5, NFS server và PV còn nguyên. Sau khi xoá VM thì không có rollback (đã chấp nhận).

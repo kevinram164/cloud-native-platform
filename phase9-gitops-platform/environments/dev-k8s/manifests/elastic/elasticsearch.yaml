@@ -8,7 +8,9 @@ metadata:
 spec:
   version: 8.19.22
   nodeSets:
-    - name: default
+    # Renamed from "default" (nfs-csi) when NFS was decommissioned (docs/rook-ceph/11-migration.md section 13):
+    # ECK starts the new node, moves every shard onto it, then removes the old node and its PVC.
+    - name: ceph
       count: 1
       config:
         # Không cần sysctl vm.max_map_count trên worker
@@ -32,7 +34,8 @@ spec:
             name: elasticsearch-data
           spec:
             accessModes: [ReadWriteOnce]
-            storageClassName: nfs-csi
+            # ~10 GB steady state: traces 2 days at 10% sampling + logs 7 days (es-setup ILM).
+            storageClassName: ceph-rbd
             resources:
               requests:
-                storage: 50Gi
+                storage: 30Gi
