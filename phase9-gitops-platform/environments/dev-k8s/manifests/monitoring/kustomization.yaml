@@ -7,7 +7,6 @@ namespace: monitoring
 
 resources:
   - servicemonitors.yaml
-  - scrape-nfs-server.yaml
   - rules-apps.yaml
   - rules-infra.yaml
   - rules-platform.yaml

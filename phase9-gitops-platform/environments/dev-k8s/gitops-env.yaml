@@ -19,15 +19,12 @@ cluster:
   name: npd-k8s
   cni: cilium
   ingressClass: haproxy
-  storageClass: nfs-csi
+  storageClass: ceph-rbd
   nodes:
     master: 10.100.1.110
     workers: [10.100.1.121, 10.100.1.122, 10.100.1.123, 10.100.1.124]
     ingress: 10.100.1.46        # npd-route — HAProxy ingress hostNetwork
   loadBalancer: 10.100.1.100    # f5-lb NGINX Plus → npd-route:80/443
-  nfs:
-    server: 10.100.1.180
-    share: /shares/registry
 
 domains:
   argocd: npd-argocd.co

@@ -20,7 +20,7 @@ Platform CI/CD và infra dùng chung trên cụm kubeadm NPD (Cilium, HAProxy in
 
 ```
 AppProject platform
-platform-app-of-apps      → csi-driver-nfs, k8s-base, vault (+ injector), harbor, jenkins, platform-ingress
+platform-app-of-apps      → k8s-base, vault (+ injector), harbor, jenkins, platform-ingress
 infra-app-of-apps         → postgres, redis, rabbitmq, kong, strimzi-operator, kafka, kafka-ui
 observability-app-of-apps → coroot-operator, coroot-ce, opentelemetry-collector
 

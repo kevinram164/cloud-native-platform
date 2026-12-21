@@ -16,7 +16,6 @@ spec:
   description: "cloud-native-platform — dev-k8s"
   sourceRepos:
     - https://github.com/kevinram164/cloud-native-platform.git
-    - https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts
     - https://charts.bitnami.com/bitnami
     - https://charts.konghq.com
     - https://helm.releases.hashicorp.com

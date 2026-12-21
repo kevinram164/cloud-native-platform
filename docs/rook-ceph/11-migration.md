@@ -558,6 +558,10 @@ Người dùng sẽ xoá VM NFS (`npd-storage`, 10.100.1.180) và **không cần
 
 **Giai đoạn 4 (Elasticsearch) — số liệu:** 127,8 GB, trong đó 3 backing index trace từ trước khi đổi ILM 2 ngày: `.ds-traces-apm-default-2026.12.07-000005` (50 GB), `…2026.12.12-000007` (50 GB), `…2026.12.17-000009` (18,1 GB). Xoá 3 index này (không phải write index) còn ~10 GB → nodeSet `default` (`nfs-csi` 50Gi) đổi tên thành `ceph` (`ceph-rbd` 30Gi); ECK tạo node mới, dời shard, xoá node cũ và PVC NFS (`volumeClaimDeletePolicy` mặc định), PV `Retain` còn lại `Released`.
 
+**Giai đoạn 4 — kết quả (2026-12-21):** xoá 3 index (write index `…2026.12.20-000011` không bị đụng), còn 9,7 GB. ECK dời 186 shard sang `es-es-ceph-0` trong ~15 phút (10:45–10:59Z), không dừng ghi log; trong lúc 2 node, 52–56 replica của index `auto_expand_replicas` tạm `UNASSIGNED` (node cũ bị exclude), hết khi về 1 node. Kết quả: `green`/`Ready`, 1 node, PVC `elasticsearch-data-es-es-ceph-0` 30Gi `ceph-rbd`; PVC NFS bị ECK xoá, PV `pvc-268ca313…` `Released`.
+
+**Giai đoạn 5 — Git (commit D):** xoá `argocd/applications/platform/csi-driver-nfs.yaml`, `manifests/base/storageclass.yaml`, `manifests/monitoring/scrape-nfs-server.yaml`; bỏ nhóm alert `infra.nfs` trong `rules-infra.yaml`; `gitops-env.yaml` `storageClass: ceph-rbd`, bỏ khối `nfs`. App cha và app con đều `prune: false` → các object trên cluster (Application `platform-csi-driver-nfs`, StorageClass `nfs-csi`, ScrapeConfig `nfs-server`) phải xoá tay sau khi không còn PV `nfs-csi`. Dashboard `npd-movie.json` còn panel NFS (không còn dữ liệu) — dọn riêng.
+
 **Acceptance:** `kubectl get pv,pvc -A` không còn `nfs-csi`; không pod nào mount NFS (`findmnt -t nfs4` trên mọi node rỗng); default SC `ceph-rbd`; ứng dụng chạy bình thường; Ceph `HEALTH_OK`, dưới `nearfull`.
 
 **Rollback:** trước giai đoạn 5, NFS server và PV còn nguyên. Sau khi xoá VM thì không có rollback (đã chấp nhận).
