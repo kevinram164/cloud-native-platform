@@ -562,6 +562,8 @@ Người dùng sẽ xoá VM NFS (`npd-storage`, 10.100.1.180) và **không cần
 
 **Giai đoạn 5 — Git (commit D):** xoá `argocd/applications/platform/csi-driver-nfs.yaml`, `manifests/base/storageclass.yaml`, `manifests/monitoring/scrape-nfs-server.yaml`; bỏ nhóm alert `infra.nfs` trong `rules-infra.yaml`; `gitops-env.yaml` `storageClass: ceph-rbd`, bỏ khối `nfs`. App cha và app con đều `prune: false` → các object trên cluster (Application `platform-csi-driver-nfs`, StorageClass `nfs-csi`, ScrapeConfig `nfs-server`) phải xoá tay sau khi không còn PV `nfs-csi`. Dashboard `npd-movie.json` còn panel NFS (không còn dữ liệu) — dọn riêng.
 
+**Giai đoạn 5 — kết quả (2026-12-21):** mọi PVC/PV `nfs-csi` đã xoá (`NO_NFS_PV_PVC`). Lần xoá tay đầu tiên chạy **trước khi push** commit D → `selfHeal` của app cha/`platform-k8s-base`/`observability-monitoring-config` tạo lại Application, SC và ScrapeConfig ngay. Bài học: với app `selfHeal`, phải push + hard refresh và thấy `REV` mới **trước** khi xoá tay object đã bỏ khỏi Git. Sau khi push `af2f45a`: Application `platform-csi-driver-nfs` (cascade), SC `nfs-csi`, ScrapeConfig `nfs-server` đã hết; chỉ còn CSIDriver `rook-ceph.rbd.csi.ceph.com`, SC `ceph-rbd (default)`/`ceph-rbd-test`; Ceph `HEALTH_OK`.
+
 **Acceptance:** `kubectl get pv,pvc -A` không còn `nfs-csi`; không pod nào mount NFS (`findmnt -t nfs4` trên mọi node rỗng); default SC `ceph-rbd`; ứng dụng chạy bình thường; Ceph `HEALTH_OK`, dưới `nearfull`.
 
 **Rollback:** trước giai đoạn 5, NFS server và PV còn nguyên. Sau khi xoá VM thì không có rollback (đã chấp nhận).
