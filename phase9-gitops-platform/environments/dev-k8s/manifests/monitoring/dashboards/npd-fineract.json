@@ -255,9 +255,6 @@
       "description": "0 phẳng = không lỗi (bình thường). No data trước đây do thiếu or vector(0)."
     },
     {
-      "id": 22,
-      "type": "timeseries",
-          {
       "id": 23,
       "type": "timeseries",
       "title": "BPM by X-Business-Flow (fineract_http metric)",
@@ -275,8 +272,11 @@
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "description": "flow tag from X-Business-Flow. Needs new RequestResponseFilter metric image."
     },
+    {
+      "id": 22,
+      "type": "timeseries",
       "title": "DEBUG — stock http_server_requests URIs (Jersey often UNKNOWN)",
-      "gridPos": { "x": 0, "y": 20, "w": 24, "h": 8 },
+      "gridPos": { "x": 0, "y": 27, "w": 24, "h": 8 },
       "targets": [
         {
           "expr": "topk(20, sum(rate(http_server_requests_seconds_count{namespace=\"npd-fineract\"}[5m])) by (uri, method, status, application))",
@@ -294,7 +294,7 @@
       "id": 30,
       "type": "timeseries",
       "title": "Latency p95 by URI (seconds)",
-      "gridPos": { "x": 0, "y": 28, "w": 12, "h": 8 },
+      "gridPos": { "x": 0, "y": 35, "w": 12, "h": 8 },
       "targets": [
         {
           "expr": "histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket{namespace=\"npd-fineract\"}[5m])) by (uri, le))",
@@ -312,7 +312,7 @@
       "id": 31,
       "type": "timeseries",
       "title": "Mean latency (sum/count) by outcome",
-      "gridPos": { "x": 12, "y": 28, "w": 12, "h": 8 },
+      "gridPos": { "x": 12, "y": 35, "w": 12, "h": 8 },
       "targets": [
         {
           "expr": "sum(rate(http_server_requests_seconds_sum{namespace=\"npd-fineract\"}[5m])) by (outcome) / clamp_min(sum(rate(http_server_requests_seconds_count{namespace=\"npd-fineract\"}[5m])) by (outcome), 1e-9)",
@@ -329,7 +329,7 @@
       "id": 40,
       "type": "timeseries",
       "title": "HikariCP pool",
-      "gridPos": { "x": 0, "y": 36, "w": 8, "h": 8 },
+      "gridPos": { "x": 0, "y": 43, "w": 8, "h": 8 },
       "targets": [
         {
           "expr": "max(hikaricp_connections_active{namespace=\"npd-fineract\"})",
@@ -364,7 +364,7 @@
       "id": 41,
       "type": "timeseries",
       "title": "JVM heap used",
-      "gridPos": { "x": 8, "y": 36, "w": 8, "h": 8 },
+      "gridPos": { "x": 8, "y": 43, "w": 8, "h": 8 },
       "targets": [
         {
           "expr": "sum(jvm_memory_used_bytes{namespace=\"npd-fineract\",area=\"heap\"}) by (id)",
@@ -387,7 +387,7 @@
       "id": 42,
       "type": "timeseries",
       "title": "Logback errors / WARN",
-      "gridPos": { "x": 16, "y": 36, "w": 8, "h": 8 },
+      "gridPos": { "x": 16, "y": 43, "w": 8, "h": 8 },
       "targets": [
         {
           "expr": "sum(rate(logback_events_total{namespace=\"npd-fineract\",level=\"error\"}[5m])) or vector(0)",
