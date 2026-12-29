@@ -2,6 +2,7 @@
 # Chart: fluent/fluent-bit. Port từ phase9-gitops-platform/logging/values-fluent-bit.yaml (OpenSearch/OCP).
 # Index template + ILM 7 ngày + replicas 0: Job es-setup (manifests/elastic/es-setup.yaml).
 # Thêm namespace: sửa regex grep allowlist + rewrite_tag bên dưới.
+# Copy hẹp sang Wazuh: tag logs.wazuh → syslog UDP 10.100.1.90:514. Relay lab-ai phải cho phép IP node trước.
 
 kind: DaemonSet
 
@@ -99,7 +100,7 @@ config:
     [FILTER]
         Name    grep
         Match   kube.*
-        Regex   $kubernetes['namespace_name'] ^(npd-banking|npd-shop|npd-movie|kafka|platform|observability|monitoring|argocd|kong|vault|keycloak|postgres|redis|rabbit|minio|kube-system)$
+        Regex   $kubernetes['namespace_name'] ^(npd-banking|npd-shop|npd-movie|npd-fineract|ai-security-lab|mcp-system|kafka|platform|observability|monitoring|argocd|kong|vault|keycloak|postgres|redis|rabbit|minio|kube-system)$
 
     [FILTER]
         Name    grep
@@ -113,8 +114,16 @@ config:
         Rule          $kubernetes['namespace_name'] ^npd-shop$ logs.shop false
         Rule          $kubernetes['namespace_name'] ^npd-movie$ logs.movie false
         Rule          $kubernetes['namespace_name'] ^kube-system$ logs.system false
-        Rule          $kubernetes['namespace_name'] ^(kafka|platform|observability|monitoring|argocd|kong|vault|keycloak|postgres|redis|rabbit|minio)$ logs.infra false
+        Rule          $kubernetes['namespace_name'] ^(kafka|platform|observability|monitoring|argocd|kong|vault|keycloak|postgres|redis|rabbit|minio|npd-fineract|ai-security-lab|mcp-system)$ logs.infra false
         Emitter_Name  re_emitted
+        Emitter_Storage.type memory
+
+    # Copy, không lấy khỏi tag ES. Chỉ namespace bảo mật/platform vòng 1.
+    [FILTER]
+        Name          rewrite_tag
+        Match         logs.infra
+        Rule          $kubernetes['namespace_name'] ^(ai-security-lab|mcp-system|platform|argocd|vault|keycloak)$ logs.wazuh true
+        Emitter_Name  re_wazuh
         Emitter_Storage.type memory
 
     # JSON business logs → field event, outcome, … (dòng không phải JSON giữ nguyên log)
@@ -229,6 +238,17 @@ config:
         Write_Operation    index
         Retry_Limit        5
         Trace_Error        On
+
+    [OUTPUT]
+        Name                 syslog
+        Match                logs.wazuh
+        Host                 10.100.1.90
+        Port                 514
+        Mode                 udp
+        Syslog_Format        rfc5424
+        Syslog_Message_Key   log
+        Syslog_Appname_Key   kubernetes.container_name
+        Retry_Limit          5
 
 hotReload:
   enabled: false
